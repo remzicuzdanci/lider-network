@@ -1,0 +1,131 @@
+using System.IO.Compression;
+using System.Text.Json;
+using LiderCollector.Dlp;
+using Xunit;
+
+namespace LiderCollector.Tests;
+
+public class SensitiveDetectorTests
+{
+    [Theory]
+    [InlineData("10000000146", true)]
+    [InlineData("10000000147", false)]   // wrong 11th digit
+    [InlineData("10000000156", false)]   // wrong 10th digit
+    [InlineData("01234567890", false)]   // leading zero
+    [InlineData("1234567890", false)]    // 10 digits
+    [InlineData("11111111111", false)]
+    public void Tckn_needs_both_check_digits(string v, bool ok) => Assert.Equal(ok, SensitiveDetectors.IsTckn(v));
+
+    [Theory]
+    [InlineData("TR330006100519786457841326", true)]
+    [InlineData("TR33 0006 1005 1978 6457 8413 26", true)]
+    [InlineData("TR330006100519786457841327", false)]   // checksum
+    [InlineData("TR3300061005197864578413", false)]     // Turkish IBAN must be 26 characters
+    [InlineData("GB82WEST12345698765432", true)]
+    [InlineData("GB82WEST12345698765433", false)]
+    public void Iban_uses_mod97_and_the_turkish_length(string v, bool ok) => Assert.Equal(ok, SensitiveDetectors.IsIban(v));
+
+    [Theory]
+    [InlineData("4111111111111111", true)]    // Visa test number
+    [InlineData("5555555555554444", true)]    // Mastercard
+    [InlineData("378282246310005", true)]     // Amex
+    [InlineData("4111111111111112", false)]   // Luhn
+    [InlineData("0000000000000000", false)]
+    [InlineData("4444444444444444", false)]   // one repeated digit
+    [InlineData("1234567812345670", false)]   // no known issuer
+    [InlineData("411111111111", false)]       // too short
+    public void Card_needs_luhn_issuer_and_no_repeated_digit(string v, bool ok) => Assert.Equal(ok, SensitiveDetectors.IsCard(v));
+
+    [Fact]
+    public void Count_finds_validated_matches_in_free_text_with_separators_and_ignores_look_alikes()
+    {
+        string text = "Müşteri: TC 10000000146, kart 4111 1111 1111 1111, IBAN TR33 0006 1005 1978 6457 8413 26. Sipariş no 20261123123, telefon 05321234567, kod 12345678901.";
+        var c = SensitiveDetectors.Count(text);
+        Assert.Equal(1, c["tckn"]); Assert.Equal(1, c["card"]); Assert.Equal(1, c["iban"]);
+        Assert.Equal(3, c.Count);
+    }
+
+    [Fact]
+    public void An_eleven_digit_number_inside_a_longer_digit_run_is_not_a_tckn_and_rules_can_be_limited()
+    {
+        Assert.False(SensitiveDetectors.Count("x110000000146y").ContainsKey("tckn"));      // 12 digits
+        var only = SensitiveDetectors.Count("10000000146 4111111111111111", new[] { "card" });
+        Assert.Equal(new[] { "card" }, only.Keys.ToArray());
+        Assert.Empty(SensitiveDetectors.Count(""));
+    }
+
+    [Fact]
+    public void The_wire_form_is_stable_and_carries_only_rule_and_count()
+    {
+        var w = SensitiveDetectors.ToWire(new Dictionary<string, int> { ["tckn"] = 2, ["card"] = 1, ["iban"] = 3 });
+        Assert.Equal("card:1,iban:3,tckn:2", w);
+    }
+}
+
+public class SensitiveScanTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "lider-sd-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _data; private readonly string _scan;
+    public SensitiveScanTests() { _data = Path.Combine(_dir, "data"); _scan = Path.Combine(_dir, "scope"); Directory.CreateDirectory(_data); Directory.CreateDirectory(_scan); }
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    private DlpConfig Cfg() { var c = new DlpConfig { Enabled = true }; c.Sensitive.Enabled = true; c.Sensitive.Paths = new() { _scan }; return c; }
+    private SensitiveSource Src() => new(_data, "PC01", () => new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc));
+
+    private static void Docx(string path, string text)
+    {
+        using var z = ZipFile.Open(path, ZipArchiveMode.Create);
+        var e = z.CreateEntry("word/document.xml"); using var w = new StreamWriter(e.Open());
+        w.Write($"<w:document><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>");
+    }
+
+    [Fact]
+    public void Everything_is_off_and_scopeless_by_default_and_the_policy_cannot_enable_it_without_the_master_switch()
+    {
+        var c = new DlpConfig(); Assert.False(c.Sensitive.Enabled); Assert.Empty(c.Sensitive.EffectiveRoots());
+        var p = new DlpPolicyDto { Enabled = false, Sensitive = new() { Enabled = true, Paths = new() { _scan } } };
+        DlpPolicy.Apply(c, p); Assert.False(c.Sensitive.Enabled);
+        p.Enabled = true; DlpPolicy.Apply(c, p); Assert.True(c.Sensitive.Enabled); Assert.Single(c.Sensitive.Paths);
+        var s = Src(); Assert.False(s.Prepare(new DlpConfig { Enabled = true, Sensitive = { Enabled = true } }, out var problem)); Assert.Contains("kapsam", problem);
+    }
+
+    [Fact]
+    public void Text_docx_and_xlsx_are_read_and_a_finding_never_carries_the_matched_value()
+    {
+        File.WriteAllText(Path.Combine(_scan, "musteriler.csv"), "ad;tc\nAli;10000000146\nVeli;10000000146\n");
+        Docx(Path.Combine(_scan, "sozlesme.docx"), "IBAN TR33 0006 1005 1978 6457 8413 26");
+        File.WriteAllText(Path.Combine(_scan, "temiz.txt"), "bu dosyada hassas veri yok");
+        File.WriteAllText(Path.Combine(_scan, "resim.png"), "10000000146");   // extension not in scope
+        var ev = Src().ReadNew(0, 50, Cfg());
+        Assert.Equal(2, ev.Count);
+        var byExt = ev.ToDictionary(e => (string)e.Event.Data["extension"]!, e => e.Event);
+        Assert.Equal("tckn:2", byExt["csv"].Data["sensitive_rules"]); Assert.Equal("iban:1", byExt["docx"].Data["sensitive_rules"]);
+        Assert.All(ev, e => { Assert.Equal("sensitive_detected", e.Event.Type); Assert.Equal("PC01", e.Event.Host); });
+        string wire = JsonSerializer.Serialize(ev.Select(e => e.Event.ToWire()));
+        Assert.DoesNotContain("10000000146", wire); Assert.DoesNotContain("TR33", wire); Assert.DoesNotContain("Ali", wire);
+    }
+
+    [Fact]
+    public void A_finding_is_final_only_after_its_position_was_stored_so_a_failed_delivery_never_loses_it_and_a_resend_has_the_same_id()
+    {
+        File.WriteAllText(Path.Combine(_scan, "a.txt"), "TC 10000000146");
+        var s = Src(); var first = s.ReadNew(0, 50, Cfg()); Assert.Single(first);
+        var again = s.ReadNew(0, 50, Cfg());                                   // not delivered: position still 0
+        Assert.Single(again); Assert.Equal(first[0].Event.Uid, again[0].Event.Uid);
+        var done = s.ReadNew(again[0].Position, 50, Cfg()); Assert.Empty(done);   // delivered: not reported again
+        var restarted = Src().ReadNew(again[0].Position, 50, Cfg()); Assert.Empty(restarted);   // and the index survives a restart
+        File.WriteAllText(Path.Combine(_scan, "a.txt"), "TC 10000000146 ve yeni satır"); Assert.Single(Src().ReadNew(again[0].Position, 50, Cfg()));   // changed file: scanned again
+    }
+
+    [Fact]
+    public void Limits_hold_large_files_are_skipped_and_the_per_poll_budget_is_respected()
+    {
+        var c = Cfg(); c.Sensitive.MaxFileMb = 1; c.Sensitive.MaxFilesPerPoll = 2;
+        File.WriteAllText(Path.Combine(_scan, "big.txt"), new string('x', 2 * 1024 * 1024) + " 10000000146");
+        for (int i = 0; i < 5; i++) File.WriteAllText(Path.Combine(_scan, $"f{i}.txt"), "10000000146");
+        var s = Src(); var ev = s.ReadNew(0, 50, c);
+        Assert.Equal(2, ev.Count);                                              // budget: 2 files per poll
+        Assert.DoesNotContain(ev, e => (string)e.Event.Data["extension"]! == "txt" && ((long)e.Event.Data["size_bytes"]!) > 1024 * 1024);
+        var rest = s.ReadNew(ev[^1].Position, 50, c); Assert.Equal(2, rest.Count);
+    }
+}

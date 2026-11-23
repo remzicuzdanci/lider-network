@@ -11,6 +11,8 @@ public sealed class DlpPolicyDto
     [JsonPropertyName("usb")] public UsbDto? Usb { get; set; }
     [JsonPropertyName("files")] public FilesDto? Files { get; set; }
     [JsonPropertyName("app_usage")] public AppUsageDto? AppUsage { get; set; }
+    [JsonPropertyName("sensitive")] public SensitiveDto? Sensitive { get; set; }
+    public sealed class SensitiveDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("rules")] public List<string>? Rules { get; set; } [JsonPropertyName("extensions")] public List<string>? Extensions { get; set; } [JsonPropertyName("max_file_mb")] public int? MaxFileMb { get; set; } }
     public sealed class PrintDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("document_name")] public string? DocumentName { get; set; } }
     public sealed class UsbDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("file_events")] public bool FileEvents { get; set; } = true; [JsonPropertyName("mode")] public string? Mode { get; set; } }
     public sealed class FilesDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("path_mode")] public string? PathMode { get; set; } }
@@ -40,10 +42,15 @@ public static class DlpPolicy
         if (p.Files?.PathMode is { } pm && PathModes.Contains(pm)) cfg.Files.PathMode = pm;
         cfg.AppUsage.Enabled = p.Enabled && p.AppUsage?.Enabled == true;
         if (p.AppUsage?.TitleMode is { } tm && TitleModes.Contains(tm)) cfg.AppUsage.TitleMode = tm;
+        cfg.Sensitive.Enabled = p.Enabled && p.Sensitive?.Enabled == true;
+        if (p.Sensitive?.Paths is { } sp) cfg.Sensitive.Paths = sp.Where(x => !string.IsNullOrWhiteSpace(x)).Take(10).ToList();
+        if (p.Sensitive?.Rules is { } sr) cfg.Sensitive.Rules = sr.Select(x => x.ToLowerInvariant()).Where(x => SensitiveDetectors.AllRules.Contains(x)).Distinct().ToList();
+        if (p.Sensitive?.Extensions is { } se) cfg.Sensitive.Extensions = se.Where(x => !string.IsNullOrWhiteSpace(x) && x.Length <= 8).Take(20).ToList();
+        if (p.Sensitive?.MaxFileMb is { } mb) cfg.Sensitive.MaxFileMb = Math.Clamp(mb, 1, 50);
         return before != State(cfg);
     }
 
-    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode);
+    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode, c.Sensitive.Enabled, string.Join(";", c.Sensitive.Paths), string.Join(",", c.Sensitive.Rules), string.Join(",", c.Sensitive.Extensions), c.Sensitive.MaxFileMb);
 
     public static void Save(string dataPath, DlpPolicyDto p)
     {

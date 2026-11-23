@@ -22,6 +22,27 @@ public sealed class DlpConfig
     public UsbConfig Usb { get; set; } = new();
     public FilesConfig Files { get; set; } = new();
     public AppUsageConfig AppUsage { get; set; } = new();
+    public SensitiveConfig Sensitive { get; set; } = new();
+
+    /// <summary>
+    /// Sensitive data discovery (T.C. kimlik no, IBAN, card numbers) in an EXPLICIT scope. OFF by default; nothing is scanned unless folders are named. The analysis runs on this
+    /// computer: only "rule:count" per file leaves it (never a matched value, never content). Monitor only.
+    /// </summary>
+    public sealed class SensitiveConfig
+    {
+        public bool Enabled { get; set; } = false;
+        /// <summary>Absolute folders to scan (the explicit test scope). Empty = nothing is scanned.</summary>
+        public List<string> Paths { get; set; } = new();
+        /// <summary>Rules to apply (tckn, iban, card). Empty = all three.</summary>
+        public List<string> Rules { get; set; } = new();
+        public List<string> Extensions { get; set; } = new();
+        public int MaxFileMb { get; set; } = 10;
+        public int MaxFilesPerPoll { get; set; } = 20;
+        public int EffectiveMaxFilesPerPoll => Math.Clamp(MaxFilesPerPoll, 1, 200);
+        public HashSet<string> EffectiveExtensions => new((Extensions.Count > 0 ? Extensions : SensitiveTextReader.DefaultExtensions.ToList()).Select(e => (e.StartsWith('.') ? e : "." + e).ToLowerInvariant()));
+        public List<string> EffectiveRoots() => Paths.Where(p => !string.IsNullOrWhiteSpace(p) && p.Trim().Length > 3 && !p.Any(char.IsControl) && System.IO.Path.IsPathRooted(p.Trim()))
+            .Select(p => p.Trim().TrimEnd('\\', '/')).Where(p => p.Length > 2).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
+    }
 
     /// <summary>File activity in the folders the customer policy names (never the whole disk by default). Metadata only.</summary>
     public sealed class FilesConfig
