@@ -27,6 +27,19 @@ public static class DlpPolicy
     private static readonly string[] TitleModes = { "none", "hash", "full" };
     public const string FileName = "dlp-policy.json";
 
+    /// <summary>Fingerprint (16 hex) of the last policy this Collector applied, as sent by the server. Reported in the heartbeat; never used to decide anything.</summary>
+    public static volatile string? AppliedHash;
+
+    public static string? SanitizeHash(string? h) => h is { Length: 16 } && h.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? h : null;
+
+    /// <summary>Source status entries for the heartbeat: the DLP sources plus "policy" (message = applied fingerprint) when a policy was applied.</summary>
+    public static List<object>? WithPolicyStatus(IEnumerable<DlpSourceStatus>? sources)
+    {
+        var l = (sources ?? Array.Empty<DlpSourceStatus>()).Select(s => (object)new { source = s.Source, state = s.State, message = s.Message, at = s.AtUtc.ToString("O") }).ToList();
+        if (AppliedHash is { } h) l.Add(new { source = "policy", state = "ok", message = h, at = DateTime.UtcNow.ToString("O") });
+        return l.Count > 0 ? l : null;
+    }
+
     /// <summary>Applies a policy to the running settings. Unknown / invalid values are ignored (never guessed); a source can only be ON when the master switch is ON. Returns true when something changed.</summary>
     public static bool Apply(DlpConfig cfg, DlpPolicyDto? p)
     {

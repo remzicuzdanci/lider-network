@@ -375,6 +375,8 @@ public sealed class ApiClient : IDisposable
         [JsonPropertyName("update_available")] public bool UpdateAvailable { get; set; }
         /// <summary>DLP policy of this customer (absent = no policy: keep the local settings, OFF by default).</summary>
         [JsonPropertyName("dlp")] public LiderCollector.Dlp.DlpPolicyDto? Dlp { get; set; }
+        /// <summary>Fingerprint of the policy the server sent; echoed back in the heartbeat so the panel can show "applied" vs "pending".</summary>
+        [JsonPropertyName("dlp_hash")] public string? DlpHash { get; set; }
         [JsonPropertyName("manifest_version")] public string? ManifestVersion { get; set; }
         // Revocation signal — set when the server has explicitly revoked this API key
         [JsonPropertyName("re_enroll_required")] public bool ReEnrollRequired { get; set; }

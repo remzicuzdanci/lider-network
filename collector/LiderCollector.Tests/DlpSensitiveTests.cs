@@ -182,3 +182,32 @@ public class SensitiveCustomRuleTests : IDisposable
         string wire = JsonSerializer.Serialize(ev[0].Event.ToWire()); Assert.DoesNotContain("ATLAS", wire, StringComparison.OrdinalIgnoreCase); Assert.DoesNotContain("1234", wire);
     }
 }
+
+public class DlpPolicyDeploymentStatusTests
+{
+    [Theory]
+    [InlineData("0123456789abcdef", true)]
+    [InlineData("0123456789ABCDEF", false)]   // lower case hex only
+    [InlineData("0123456789abcde", false)]
+    [InlineData("0123456789abcdeg", false)]
+    [InlineData(null, false)]
+    public void Only_a_16_character_lower_case_hex_fingerprint_is_accepted(string? h, bool ok) => Assert.Equal(ok ? h : null, DlpPolicy.SanitizeHash(h));
+
+    [Fact]
+    public void The_heartbeat_carries_the_policy_fingerprint_as_its_own_source_and_nothing_when_there_is_nothing_to_say()
+    {
+        var before = DlpPolicy.AppliedHash;
+        try
+        {
+            DlpPolicy.AppliedHash = null;
+            Assert.Null(DlpPolicy.WithPolicyStatus(null));
+            var src = new[] { new DlpSourceStatus("files", "ok", null, DateTime.UtcNow) };
+            Assert.Single(DlpPolicy.WithPolicyStatus(src)!);
+            DlpPolicy.AppliedHash = "0123456789abcdef";
+            var l = DlpPolicy.WithPolicyStatus(src)!; Assert.Equal(2, l.Count);
+            var json = System.Text.Json.JsonSerializer.Serialize(l); Assert.Contains("\"source\":\"policy\"", json); Assert.Contains("0123456789abcdef", json);
+            Assert.Single(DlpPolicy.WithPolicyStatus(null)!);
+        }
+        finally { DlpPolicy.AppliedHash = before; }
+    }
+}

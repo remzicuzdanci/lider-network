@@ -79,7 +79,7 @@ public sealed class CollectorWorker : BackgroundService
         api.QueueStatusProvider = () => QueueHealthTracker.ToPayload(_queueHealth.Snapshot(queue.Count(), queue.OldestCreated()));
         // the last policy the server sent survives a restart; the DLP collector always exists, it just does nothing while the master switch is off
         LiderCollector.Dlp.DlpPolicy.Apply(config.Dlp, LiderCollector.Dlp.DlpPolicy.Load(config.DataPath));
-        api.DlpStatusProvider = () => _dlp?.Status().Select(s => new { source = s.Source, state = s.State, message = s.Message, at = s.AtUtc.ToString("O") }).ToList() is { Count: > 0 } l ? l : null;
+        api.DlpStatusProvider = () => LiderCollector.Dlp.DlpPolicy.WithPolicyStatus(_dlp?.Status());
         _dlp = new LiderCollector.Dlp.DlpCollector(config.Dlp, new LiderCollector.Dlp.IDlpSource[] { new LiderCollector.Dlp.WindowsPrintSource(), new LiderCollector.Dlp.UsbSource(new LiderCollector.Dlp.WindowsUsbEnvironment(config.Dlp.Usb.FileEvents), host: Environment.MachineName, index: _fileIndex, user: () => LiderCollector.Dlp.SessionInfo.ActiveUser()), new LiderCollector.Dlp.FileActivitySource(new LiderCollector.Dlp.WindowsFileEnvironment(), _fileIndex, host: Environment.MachineName), new LiderCollector.Dlp.AppUsageSource(_appSamples, host: Environment.MachineName), new LiderCollector.Dlp.SensitiveSource(config.DataPath, host: Environment.MachineName) }, new LiderCollector.Dlp.FileDlpState(config.DataPath), (ev, ct) => api.SendDlpEventsAsync(ev, ct), queue, log);
         _identity = identity;
         _api = api;
@@ -472,6 +472,7 @@ public sealed class CollectorWorker : BackgroundService
                         _config.InventorySyncIntervalSeconds = resp.SyncInterval;
                         _config.Save();
                     }
+                    if (resp.Dlp != null) LiderCollector.Dlp.DlpPolicy.AppliedHash = LiderCollector.Dlp.DlpPolicy.SanitizeHash(resp.DlpHash);
                     if (resp.Dlp != null && LiderCollector.Dlp.DlpPolicy.Apply(_config.Dlp, resp.Dlp))
                     {
                         try { LiderCollector.Dlp.DlpPolicy.Save(_config.DataPath, resp.Dlp); } catch (Exception ex) { _log.LogWarning(ex, "Could not store the DLP policy"); }
