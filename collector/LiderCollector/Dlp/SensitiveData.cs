@@ -66,11 +66,12 @@ public static class SensitiveDetectors
     private static readonly Regex IbanLike = new(@"(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2}(?:[ ]?[A-Za-z0-9]{4}){2,7}(?:[ ]?[A-Za-z0-9]{1,4})?(?![A-Za-z0-9])", RegexOptions.Compiled);
 
     /// <summary>Counts validated matches per rule in the text. Only counts leave this method; the matched text is discarded.</summary>
-    public static Dictionary<string, int> Count(string text, IEnumerable<string>? rules = null)
+    public static Dictionary<string, int> Count(string text, IEnumerable<string>? rules = null, IReadOnlyList<DlpConfig.CustomRule>? custom = null)
     {
         var want = new HashSet<string>((rules ?? AllRules).Select(r => r.ToLowerInvariant()));
         var res = new Dictionary<string, int>();
         if (string.IsNullOrEmpty(text)) return res;
+        if (custom is { Count: > 0 }) foreach (var c in custom) { int n = CountCustom(text, c); if (n >= Math.Max(1, c.Min)) res[c.Key] = n; }
         if (want.Contains("tckn")) { int n = Digits11.Matches(text).Count(m => IsTckn(m.Value)); if (n > 0) res["tckn"] = n; }
         if (want.Contains("iban")) { int n = IbanLike.Matches(text).Count(m => IsIban(m.Value)); if (n > 0) res["iban"] = n; }
         if (want.Contains("card"))
@@ -79,6 +80,34 @@ public static class SensitiveDetectors
             if (n > 0) res["card"] = n;
         }
         return res;
+    }
+
+    private static readonly Dictionary<string, Regex?> RegexCache = new();
+
+    /// <summary>Organisation-specific rule. Regex runs in the linear-time engine (no look-around / back-references, so no catastrophic backtracking) with a time limit; a pattern the engine rejects is ignored, never guessed. Keywords: case-insensitive, counted by occurrence.</summary>
+    public static int CountCustom(string text, DlpConfig.CustomRule c)
+    {
+        try
+        {
+            if (c.Kind == "keyword")
+            {
+                int n = 0;
+                foreach (var w in c.Pattern.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(50))
+                { if (w.Length < 3) continue; int i = 0; while ((i = text.IndexOf(w, i, StringComparison.OrdinalIgnoreCase)) >= 0) { n++; i += w.Length; if (n >= 100000) return n; } }
+                return n;
+            }
+            if (c.Kind != "regex" || c.Pattern.Length is 0 or > 200) return 0;
+            Regex? re; lock (RegexCache)
+            {
+                if (!RegexCache.TryGetValue(c.Pattern, out re))
+                {
+                    try { re = new Regex(c.Pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500)); if (re.IsMatch("")) re = null; } catch { re = null; }
+                    RegexCache[c.Pattern] = re;
+                }
+            }
+            return re is null ? 0 : Math.Min(100000, re.Matches(text).Count);
+        }
+        catch { return 0; }   // timeout or any engine error: the rule simply does not fire
     }
 
     /// <summary>"tckn:2,iban:1" - the wire form (scalar string: the server accepts only scalar fields). Rules sorted for a stable event id.</summary>
@@ -173,7 +202,7 @@ public sealed class SensitiveSource : IDlpSource
                 string sig = fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
                 if (_done.TryGetValue(f, out var old) && old == sig) continue;
                 scanned++;
-                var counts = SensitiveDetectors.Count(SensitiveTextReader.Read(f, maxBytes) ?? "", rules);
+                var counts = SensitiveDetectors.Count(SensitiveTextReader.Read(f, maxBytes) ?? "", rules, s.Custom);
                 if (counts.Count == 0) { _done[f] = sig; dirty = true; continue; }       // nothing found: done, no event
                 string wire = SensitiveDetectors.ToWire(counts);
                 long pos = ++_lastPos; _pending.Add((pos, f, sig));

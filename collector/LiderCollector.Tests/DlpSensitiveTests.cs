@@ -129,3 +129,56 @@ public class SensitiveScanTests : IDisposable
         var rest = s.ReadNew(ev[^1].Position, 50, c); Assert.Equal(2, rest.Count);
     }
 }
+
+public class SensitiveCustomRuleTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "lider-sdc-" + Guid.NewGuid().ToString("N")[..8]);
+    public SensitiveCustomRuleTests() { Directory.CreateDirectory(Path.Combine(_dir, "data")); Directory.CreateDirectory(Path.Combine(_dir, "scope")); }
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+    private static DlpConfig.CustomRule R(string key, string kind, string pattern, int min = 1) => new(key, kind, pattern, min);
+
+    [Fact]
+    public void Keywords_are_counted_case_insensitively_and_min_matches_is_respected()
+    {
+        var kw = R("custom_1", "keyword", "gizli teklif\nproje atlas");
+        var c = SensitiveDetectors.Count("Bu GİZLİ TEKLİF farklı yazılmış. Gizli teklif ve Proje Atlas, gizli teklif.", new string[0], new[] { kw });
+        Assert.Equal(3, c["custom_1"]);   // the dotted-I spelling is a different word; the three plain ones count
+        var c2 = SensitiveDetectors.Count("gizli teklif, proje atlas, Gizli Teklif", new string[0], new[] { kw });
+        Assert.Equal(3, c2["custom_1"]);
+        Assert.False(SensitiveDetectors.Count("gizli teklif", new string[0], new[] { R("custom_2", "keyword", "gizli teklif", 2) }).ContainsKey("custom_2"));
+        Assert.Empty(SensitiveDetectors.Count("hiçbiri", new string[0], new[] { kw }));
+    }
+
+    [Fact]
+    public void Regex_rules_run_in_the_linear_time_engine_and_unsafe_or_empty_matching_patterns_are_ignored()
+    {
+        Assert.Equal(2, SensitiveDetectors.Count("PRJ-1234-AB ve PRJ-9999-ZZ, PRJ-12-AB değil", new string[0], new[] { R("custom_3", "regex", "PRJ-[0-9]{4}-[A-Z]{2}") })["custom_3"]);
+        Assert.Empty(SensitiveDetectors.Count("abc", new string[0], new[] { R("custom_4", "regex", "(?=a)a") }));      // look-around: rejected by the engine
+        Assert.Empty(SensitiveDetectors.Count("abc", new string[0], new[] { R("custom_5", "regex", "a*") }));         // matches the empty string: would fire everywhere
+        Assert.Empty(SensitiveDetectors.Count("abc", new string[0], new[] { R("custom_6", "regex", "(") }));          // invalid
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        SensitiveDetectors.Count(new string('a', 60000) + "b", new string[0], new[] { R("custom_7", "regex", "(a+)+$") });   // catastrophic for a backtracking engine
+        Assert.True(sw.ElapsedMilliseconds < 3000, "bounded time: " + sw.ElapsedMilliseconds + " ms");
+    }
+
+    [Fact]
+    public void The_policy_delivers_only_well_formed_custom_rules_and_only_with_the_master_switch()
+    {
+        var p = new DlpPolicyDto { Enabled = true, Sensitive = new() { Enabled = true, Paths = new() { Path.Combine(_dir, "scope") }, Custom = new() {
+            new() { Key = "custom_12", Kind = "keyword", Pattern = "gizli", Min = 1 }, new() { Key = "evil", Kind = "regex", Pattern = "x" }, new() { Key = "custom_13", Kind = "script", Pattern = "x" }, new() { Key = "custom_14", Kind = "regex", Pattern = "" } } } };
+        var c = new DlpConfig(); DlpPolicy.Apply(c, p);
+        Assert.Single(c.Sensitive.Custom); Assert.Equal("custom_12", c.Sensitive.Custom[0].Key);
+        p.Enabled = false; DlpPolicy.Apply(c, p); Assert.False(c.Sensitive.Enabled);
+    }
+
+    [Fact]
+    public void A_scan_with_a_custom_rule_reports_only_the_rule_key_and_the_count()
+    {
+        File.WriteAllText(Path.Combine(_dir, "scope", "plan.txt"), "Proje ATLAS bütçesi: PRJ-1234-AB. proje atlas gizli.");
+        var cfg = new DlpConfig { Enabled = true }; cfg.Sensitive.Enabled = true; cfg.Sensitive.Paths = new() { Path.Combine(_dir, "scope") }; cfg.Sensitive.Rules = new() { "card" };
+        cfg.Sensitive.Custom = new() { R("custom_21", "keyword", "proje atlas"), R("custom_22", "regex", "PRJ-[0-9]{4}-[A-Z]{2}") };
+        var ev = new SensitiveSource(Path.Combine(_dir, "data"), "PC01").ReadNew(0, 50, cfg);
+        Assert.Single(ev); Assert.Equal("custom_21:2,custom_22:1", ev[0].Event.Data["sensitive_rules"]);
+        string wire = JsonSerializer.Serialize(ev[0].Event.ToWire()); Assert.DoesNotContain("ATLAS", wire, StringComparison.OrdinalIgnoreCase); Assert.DoesNotContain("1234", wire);
+    }
+}

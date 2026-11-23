@@ -12,7 +12,8 @@ public sealed class DlpPolicyDto
     [JsonPropertyName("files")] public FilesDto? Files { get; set; }
     [JsonPropertyName("app_usage")] public AppUsageDto? AppUsage { get; set; }
     [JsonPropertyName("sensitive")] public SensitiveDto? Sensitive { get; set; }
-    public sealed class SensitiveDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("rules")] public List<string>? Rules { get; set; } [JsonPropertyName("extensions")] public List<string>? Extensions { get; set; } [JsonPropertyName("max_file_mb")] public int? MaxFileMb { get; set; } }
+    public sealed class SensitiveDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("rules")] public List<string>? Rules { get; set; } [JsonPropertyName("extensions")] public List<string>? Extensions { get; set; } [JsonPropertyName("max_file_mb")] public int? MaxFileMb { get; set; } [JsonPropertyName("custom")] public List<CustomDto>? Custom { get; set; } }
+    public sealed class CustomDto { [JsonPropertyName("key")] public string? Key { get; set; } [JsonPropertyName("kind")] public string? Kind { get; set; } [JsonPropertyName("pattern")] public string? Pattern { get; set; } [JsonPropertyName("min")] public int Min { get; set; } }
     public sealed class PrintDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("document_name")] public string? DocumentName { get; set; } }
     public sealed class UsbDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("file_events")] public bool FileEvents { get; set; } = true; [JsonPropertyName("mode")] public string? Mode { get; set; } }
     public sealed class FilesDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("path_mode")] public string? PathMode { get; set; } }
@@ -46,11 +47,13 @@ public static class DlpPolicy
         if (p.Sensitive?.Paths is { } sp) cfg.Sensitive.Paths = sp.Where(x => !string.IsNullOrWhiteSpace(x)).Take(10).ToList();
         if (p.Sensitive?.Rules is { } sr) cfg.Sensitive.Rules = sr.Select(x => x.ToLowerInvariant()).Where(x => SensitiveDetectors.AllRules.Contains(x)).Distinct().ToList();
         if (p.Sensitive?.Extensions is { } se) cfg.Sensitive.Extensions = se.Where(x => !string.IsNullOrWhiteSpace(x) && x.Length <= 8).Take(20).ToList();
+        if (p.Sensitive?.Custom is { } cu) cfg.Sensitive.Custom = cu.Where(x => x.Key is { } k && System.Text.RegularExpressions.Regex.IsMatch(k, @"^custom_[0-9]{1,9}$") && x.Kind is "regex" or "keyword" && !string.IsNullOrWhiteSpace(x.Pattern) && x.Pattern!.Length <= 4000)
+            .Take(50).Select(x => new DlpConfig.CustomRule(x.Key!, x.Kind!, x.Pattern!, Math.Clamp(x.Min, 1, 1000))).ToList();
         if (p.Sensitive?.MaxFileMb is { } mb) cfg.Sensitive.MaxFileMb = Math.Clamp(mb, 1, 50);
         return before != State(cfg);
     }
 
-    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode, c.Sensitive.Enabled, string.Join(";", c.Sensitive.Paths), string.Join(",", c.Sensitive.Rules), string.Join(",", c.Sensitive.Extensions), c.Sensitive.MaxFileMb);
+    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode, c.Sensitive.Enabled, string.Join(";", c.Sensitive.Paths), string.Join(",", c.Sensitive.Rules), string.Join(",", c.Sensitive.Extensions), c.Sensitive.MaxFileMb, string.Join(";", c.Sensitive.Custom.Select(x => x.Key + x.Kind + x.Pattern + x.Min)));
 
     public static void Save(string dataPath, DlpPolicyDto p)
     {
