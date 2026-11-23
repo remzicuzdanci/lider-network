@@ -23,6 +23,16 @@ public sealed class DlpConfig
     public FilesConfig Files { get; set; } = new();
     public AppUsageConfig AppUsage { get; set; } = new();
     public SensitiveConfig Sensitive { get; set; } = new();
+    public RdpConfig Rdp { get; set; } = new();
+
+    /// <summary>Remote Desktop session metadata (who / session / client address / when) from the Windows session log. OFF by default. Nothing about screen, keys or clipboard.</summary>
+    public sealed class RdpConfig
+    {
+        public bool Enabled { get; set; } = false;
+        /// <summary>full (default) | none: whether the client address is sent.</summary>
+        public string AddressMode { get; set; } = "full";
+        public int BackfillHours { get; set; } = 1;
+    }
 
     /// <summary>
     /// Sensitive data discovery (T.C. kimlik no, IBAN, card numbers) in an EXPLICIT scope. OFF by default; nothing is scanned unless folders are named. The analysis runs on this
