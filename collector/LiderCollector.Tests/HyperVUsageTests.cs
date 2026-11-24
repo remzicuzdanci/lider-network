@@ -43,6 +43,23 @@ public class HyperVUsageTests
     }
 
     [Fact]
+    public void Integration_services_uptime_and_replica_are_unknown_unless_really_read()
+    {
+        Assert.Equal("ok", HyperVUsage.IntegrationServicesState(true, new[] { 2 }));
+        Assert.Equal("lostcommunication", HyperVUsage.IntegrationServicesState(true, new[] { 13 }));
+        Assert.Equal("nocontact", HyperVUsage.IntegrationServicesState(true, new[] { 12 }));
+        Assert.Equal("error", HyperVUsage.IntegrationServicesState(true, new[] { 6 }));
+        Assert.Null(HyperVUsage.IntegrationServicesState(false, new[] { 2 }));     // a stopped VM has no services state
+        Assert.Null(HyperVUsage.IntegrationServicesState(true, Array.Empty<int>())); Assert.Null(HyperVUsage.IntegrationServicesState(true, null));
+        Assert.Equal(3600L, HyperVUsage.UptimeSeconds(true, 3_600_000)); Assert.Null(HyperVUsage.UptimeSeconds(false, 3_600_000)); Assert.Null(HyperVUsage.UptimeSeconds(true, null)); Assert.Null(HyperVUsage.UptimeSeconds(true, -5));
+        Assert.Null(HyperVUsage.Replication(0, 1)); Assert.Null(HyperVUsage.Replication(null, 3));                   // replication not configured: no replica status at all
+        Assert.Equal(("replicating", "normal"), HyperVUsage.Replication(3, 1));
+        Assert.Equal(("critical", "critical"), HyperVUsage.Replication(8, 3));
+        Assert.Equal(("suspended", "critical"), HyperVUsage.Replication(7, null));   // suspended without a health value is still a problem
+        Assert.Equal(("replicating", "unknown"), HyperVUsage.Replication(3, null));
+    }
+
+    [Fact]
     public async Task On_a_real_hyper_v_host_the_host_usage_is_plausible_or_honestly_empty()
     {
         var m = new HyperVModule(NullLogger<HyperVModule>.Instance);

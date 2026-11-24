@@ -173,6 +173,7 @@ public sealed class HyperVModule : IVirtualizationModule
             EnrichVmSnapshots(scope, vmGuid, data);
             EnrichVmNics(scope, vmGuid, data);
             EnrichVmGuestInfo(scope, vmGuid, data);
+            EnrichVmHealth(scope, vm, vmGuid, state == 2, data);
             if (state == 2)   // running: a stopped VM has no usage (null, never 0)
             {
                 data.CpuUsageMhz = HyperVUsage.VmCpuMhz(HyperVUsage.VmCpuPercent(vpRows, vmName), data.VcpuCount, perVcpuMhz);
@@ -183,6 +184,37 @@ public sealed class HyperVModule : IVirtualizationModule
         }
 
         return vms;
+    }
+
+    /// <summary>
+    /// Integration Services state (heartbeat component), uptime and Hyper-V Replica state of one VM. All read-only; every value is null when it cannot be read.
+    /// Uptime and replica travel in platform_data (the server stores them as reported).
+    /// </summary>
+    private void EnrichVmHealth(ManagementScope scope, ManagementObject vm, string vmGuid, bool running, VirtVmData data)
+    {
+        try
+        {
+            vm.Get();   // the search above selected only a few properties
+            var statuses = new List<int>();
+            using (var hb = new ManagementObjectSearcher(scope, new ObjectQuery($"SELECT OperationalStatus FROM Msvm_HeartbeatComponent WHERE SystemName='{vmGuid}'")))
+                foreach (ManagementObject h in hb.Get())
+                    if (h["OperationalStatus"] is ushort[] os) statuses.AddRange(os.Select(x => (int)x));
+            data.ToolsStatus = HyperVUsage.IntegrationServicesState(running, statuses);
+
+            long? onTime = vm["OnTimeInMilliseconds"] is { } ot ? Convert.ToInt64(ot) : null;
+            var pd = data.PlatformData ??= new Dictionary<string, object?>();
+            if (HyperVUsage.UptimeSeconds(running, onTime) is long up) pd["uptime_seconds"] = up;
+
+            int? rs = vm["ReplicationState"] is { } r1 ? Convert.ToInt32(r1) : null;
+            int? rh = vm["ReplicationHealth"] is { } r2 ? Convert.ToInt32(r2) : null;
+            if (HyperVUsage.Replication(rs, rh) is { } rep)
+            {
+                string? last = null;
+                if (vm["LastReplicationTime"]?.ToString() is { Length: > 0 } lr) { try { last = ManagementDateTimeConverter.ToDateTime(lr).ToUniversalTime().ToString("O"); } catch { } }
+                pd["replication"] = new Dictionary<string, object?> { ["state"] = rep.State, ["health"] = rep.Health, ["last_replication_at"] = last };
+            }
+        }
+        catch (Exception ex) { _log.LogDebug(ex, "Hyper-V health read failed for VM {Vm}", vmGuid); }
     }
 
     /// <summary>Percent value of one instance of a Win32_PerfFormattedData class (counters are read-only). Null when the class or instance does not exist.</summary>
