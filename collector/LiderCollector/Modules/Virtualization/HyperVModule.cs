@@ -115,6 +115,16 @@ public sealed class HyperVModule : IVirtualizationModule
         }
         catch { }
 
+        // Live usage (read-only counters). The hypervisor's logical processor load is the right number on a Hyper-V host (the root partition alone would under-report). Null when unavailable.
+        try { host.CpuUsageMhz = HyperVUsage.HostCpuMhz(ReadPerfPercent("Win32_PerfFormattedData_HvStats_HyperVHypervisorLogicalProcessor", "_Total"), host.CpuTotalMhz); } catch { }
+        try
+        {
+            using var os = new ManagementObjectSearcher(@"root\cimv2","SELECT TotalVisibleMemorySize,FreePhysicalMemory FROM Win32_OperatingSystem");
+            var mo = os.Get().Cast<ManagementObject>().FirstOrDefault();
+            if (mo != null) host.RamUsageGb = HyperVUsage.HostRamUsedGb(Convert.ToInt64(mo["TotalVisibleMemorySize"]), Convert.ToInt64(mo["FreePhysicalMemory"]));
+        }
+        catch { }
+
         // Hyper-V version
         try
         {
@@ -134,6 +144,9 @@ public sealed class HyperVModule : IVirtualizationModule
     private List<VirtVmData> CollectVMs(ManagementScope scope)
     {
         var vms = new List<VirtVmData>();
+        var vpRows = ReadVirtualProcessorLoad();
+        var memRows = ReadVmAssignedMemory();
+        long perVcpuMhz = ReadCoreMhz();
 
         using var searcher = new ManagementObjectSearcher(scope,
             new ObjectQuery(
@@ -160,11 +173,63 @@ public sealed class HyperVModule : IVirtualizationModule
             EnrichVmSnapshots(scope, vmGuid, data);
             EnrichVmNics(scope, vmGuid, data);
             EnrichVmGuestInfo(scope, vmGuid, data);
+            if (state == 2)   // running: a stopped VM has no usage (null, never 0)
+            {
+                data.CpuUsageMhz = HyperVUsage.VmCpuMhz(HyperVUsage.VmCpuPercent(vpRows, vmName), data.VcpuCount, perVcpuMhz);
+                if (memRows.TryGetValue(vmName, out var mb)) data.RamUsageMb = mb;
+            }
 
             vms.Add(data);
         }
 
         return vms;
+    }
+
+    /// <summary>Percent value of one instance of a Win32_PerfFormattedData class (counters are read-only). Null when the class or instance does not exist.</summary>
+    private static double? ReadPerfPercent(string wmiClass, string instance)
+    {
+        using var s = new ManagementObjectSearcher(@"root\cimv2", $"SELECT Name,PercentTotalRunTime FROM {wmiClass} WHERE Name='{instance}'");
+        var mo = s.Get().Cast<ManagementObject>().FirstOrDefault();
+        return mo?["PercentTotalRunTime"] is { } v ? Convert.ToDouble(v) : null;
+    }
+
+    /// <summary>Load of every virtual processor of every running VM: instance name ("VM:Hv VP 0") and percent. Empty when the counters are not available.</summary>
+    private static List<(string Instance, double Percent)> ReadVirtualProcessorLoad()
+    {
+        var rows = new List<(string, double)>();
+        try
+        {
+            using var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT Name,PercentTotalRunTime FROM Win32_PerfFormattedData_HvStats_HyperVHypervisorVirtualProcessor");
+            foreach (ManagementObject mo in s.Get())
+                if (mo["Name"] is string n && mo["PercentTotalRunTime"] is { } v) rows.Add((n, Convert.ToDouble(v)));
+        }
+        catch { }
+        return rows;
+    }
+
+    /// <summary>Memory currently assigned to each running VM (MB), by VM name, from the Hyper-V dynamic memory counters. Empty when unavailable.</summary>
+    private static Dictionary<string, long> ReadVmAssignedMemory()
+    {
+        var rows = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT Name,PhysicalMemory FROM Win32_PerfFormattedData_BalancerStats_HyperVDynamicMemoryVM");
+            foreach (ManagementObject mo in s.Get())
+                if (mo["Name"] is string n && mo["PhysicalMemory"] is { } v) rows[n] = Convert.ToInt64(v);
+        }
+        catch { }
+        return rows;
+    }
+
+    private static long ReadCoreMhz()
+    {
+        try
+        {
+            using var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT MaxClockSpeed FROM Win32_Processor");
+            var mo = s.Get().Cast<ManagementObject>().FirstOrDefault();
+            return mo != null ? Convert.ToInt64(mo["MaxClockSpeed"] ?? 0) : 0;
+        }
+        catch { return 0; }
     }
 
     private static void EnrichVmResources(ManagementScope scope, string vmGuid, VirtVmData data)
@@ -237,6 +302,12 @@ public sealed class HyperVModule : IVirtualizationModule
         catch { }
     }
 
+    private static long? SizeOnDisk(string path)
+    {
+        try { var f = new FileInfo(path); return f.Exists ? f.Length : null; }
+        catch { return null; }
+    }
+
     private static void EnrichVmSnapshots(ManagementScope scope, string vmGuid, VirtVmData data)
     {
         try
@@ -259,10 +330,24 @@ public sealed class HyperVModule : IVirtualizationModule
                     if (oldest == null || created < oldest) oldest = created;
                 }
 
+                // size = the snapshot's differencing disk (.avhdx) on the host; a base disk is never attributed to a snapshot; null when it cannot be measured
+                double? sizeGb = null;
+                try
+                {
+                    using var disks = new ManagementObjectSearcher(scope, new ObjectQuery(
+                        $"ASSOCIATORS OF {{{snap.Path.Path}}} WHERE AssocClass=Msvm_VirtualSystemSettingDataComponent ResultClass=Msvm_StorageAllocationSettingData"));
+                    var paths = new List<string?>();
+                    foreach (ManagementObject sa in disks.Get())
+                        if (sa["HostResource"] is string[] hr) paths.AddRange(hr);
+                    sizeGb = HyperVUsage.SnapshotDeltaGb(paths, SizeOnDisk);
+                }
+                catch { }
+
                 data.Snapshots.Add(new VirtSnapshotData
                 {
                     Name      = snap["ElementName"]?.ToString(),
                     CreatedAt = created?.ToString("O"),
+                    SizeGb    = sizeGb,
                 });
             }
 
