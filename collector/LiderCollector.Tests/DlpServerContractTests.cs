@@ -10,14 +10,14 @@ namespace LiderCollector.Tests;
 /// </summary>
 public class DlpServerContractTests
 {
-    private static string? ServerSource()
+    internal static string? ServerSource()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null) { var p = Path.Combine(dir.FullName, "envanter", "app", "Services", "Dlp", "DlpEventIngestService.php"); if (File.Exists(p)) return File.ReadAllText(p); dir = dir.Parent; }
         return null;
     }
 
-    private static Dictionary<string, HashSet<string>> Whitelist(string php)
+    internal static Dictionary<string, HashSet<string>> Whitelist(string php)
     {
         var res = new Dictionary<string, HashSet<string>>();
         var fileFields = Regex.Match(php, @"FILE_FIELDS = \[(.*?)\];", RegexOptions.Singleline).Groups[1].Value;
