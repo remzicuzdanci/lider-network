@@ -24,6 +24,21 @@ public sealed class DlpConfig
     public AppUsageConfig AppUsage { get; set; } = new();
     public SensitiveConfig Sensitive { get; set; } = new();
     public RdpConfig Rdp { get; set; } = new();
+    public ClipboardConfig Clipboard { get; set; } = new();
+    /// <summary>When not empty the policy applies to these accounts only (a user-group policy): events of other users, and events without a known user, are not collected. Empty = everyone.</summary>
+    public List<string> OnlyUsers { get; set; } = new();
+
+    /// <summary>
+    /// Clipboard ACTIVITY, never content: that the clipboard changed, in which kind of format (text / files / image / other) and which application owned it. The text, the files and the images that
+    /// were copied are never opened, read, measured or sent. OFF by default. Runs in the user session (the same helper as application usage).
+    /// </summary>
+    public sealed class ClipboardConfig
+    {
+        public bool Enabled { get; set; } = false;
+        /// <summary>Changes of one application by one user are summed per window (30..600 s) so a burst of copying is one event.</summary>
+        public int WindowSeconds { get; set; } = 60;
+        public int EffectiveWindowSeconds => Math.Clamp(WindowSeconds, 30, 600);
+    }
 
     /// <summary>Remote Desktop session metadata (who / session / client address / when) from the Windows session log. OFF by default. Nothing about screen, keys or clipboard.</summary>
     public sealed class RdpConfig

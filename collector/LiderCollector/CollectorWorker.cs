@@ -33,6 +33,7 @@ public sealed class CollectorWorker : BackgroundService
     private readonly LiderCollector.Dlp.DlpCollector? _dlp;
     private readonly LiderCollector.Dlp.FileIndex _fileIndex = new();
     private readonly LiderCollector.Dlp.AppSampleBuffer _appSamples = new();
+    private readonly LiderCollector.Dlp.ClipboardBuffer _clipSamples = new();
     private LiderCollector.Dlp.AppUsagePipeServer? _appPipe;
     private readonly LiderCollector.Dlp.SessionAgentLauncher _agentLauncher = new();
     private DateTime _nextAgentCheck = DateTime.MinValue;
@@ -79,8 +80,9 @@ public sealed class CollectorWorker : BackgroundService
         api.QueueStatusProvider = () => QueueHealthTracker.ToPayload(_queueHealth.Snapshot(queue.Count(), queue.OldestCreated()));
         // the last policy the server sent survives a restart; the DLP collector always exists, it just does nothing while the master switch is off
         LiderCollector.Dlp.DlpPolicy.Apply(config.Dlp, LiderCollector.Dlp.DlpPolicy.Load(config.DataPath));
+        LiderCollector.Dlp.DlpPolicy.Live = config.Dlp;
         api.DlpStatusProvider = () => LiderCollector.Dlp.DlpPolicy.WithPolicyStatus(_dlp?.Status());
-        _dlp = new LiderCollector.Dlp.DlpCollector(config.Dlp, new LiderCollector.Dlp.IDlpSource[] { new LiderCollector.Dlp.WindowsPrintSource(), new LiderCollector.Dlp.UsbSource(new LiderCollector.Dlp.WindowsUsbEnvironment(config.Dlp.Usb.FileEvents), host: Environment.MachineName, index: _fileIndex, user: () => LiderCollector.Dlp.SessionInfo.ActiveUser()), new LiderCollector.Dlp.FileActivitySource(new LiderCollector.Dlp.WindowsFileEnvironment(), _fileIndex, host: Environment.MachineName), new LiderCollector.Dlp.AppUsageSource(_appSamples, host: Environment.MachineName), new LiderCollector.Dlp.SensitiveSource(config.DataPath, host: Environment.MachineName), new LiderCollector.Dlp.RdpSessionSource() }, new LiderCollector.Dlp.FileDlpState(config.DataPath), (ev, ct) => api.SendDlpEventsAsync(ev, ct), queue, log);
+        _dlp = new LiderCollector.Dlp.DlpCollector(config.Dlp, new LiderCollector.Dlp.IDlpSource[] { new LiderCollector.Dlp.WindowsPrintSource(), new LiderCollector.Dlp.UsbSource(new LiderCollector.Dlp.WindowsUsbEnvironment(config.Dlp.Usb.FileEvents), host: Environment.MachineName, index: _fileIndex, user: () => LiderCollector.Dlp.SessionInfo.ActiveUser()), new LiderCollector.Dlp.FileActivitySource(new LiderCollector.Dlp.WindowsFileEnvironment(), _fileIndex, host: Environment.MachineName), new LiderCollector.Dlp.AppUsageSource(_appSamples, host: Environment.MachineName), new LiderCollector.Dlp.SensitiveSource(config.DataPath, host: Environment.MachineName), new LiderCollector.Dlp.RdpSessionSource(), new LiderCollector.Dlp.ClipboardSource(_clipSamples, host: Environment.MachineName) }, new LiderCollector.Dlp.FileDlpState(config.DataPath), (ev, ct) => api.SendDlpEventsAsync(ev, ct), queue, log);
         _identity = identity;
         _api = api;
         _update = new LiderCollector.Update.UpdateCoordinator(api, config.DataPath, log);
@@ -228,7 +230,7 @@ public sealed class CollectorWorker : BackgroundService
                 if (DateTime.UtcNow >= _nextAgentCheck)
                 {
                     // the helper that sees the user's desktop runs only while application-usage monitoring is switched on (never otherwise)
-                    try { if (_config.Dlp.Enabled && _config.Dlp.AppUsage.Enabled) { _appPipe ??= new LiderCollector.Dlp.AppUsagePipeServer(_appSamples); _appPipe.Start(); } _agentLauncher.Reconcile(_config.Dlp.Enabled && _config.Dlp.AppUsage.Enabled, _config.Dlp.AppUsage.SampleSeconds, _log); }
+                    try { bool helperWanted = _config.Dlp.Enabled && (_config.Dlp.AppUsage.Enabled || _config.Dlp.Clipboard.Enabled); if (helperWanted) { _appPipe ??= new LiderCollector.Dlp.AppUsagePipeServer(_appSamples, null, _clipSamples, () => _config.Dlp.Enabled && _config.Dlp.AppUsage.Enabled, () => _config.Dlp.Enabled && _config.Dlp.Clipboard.Enabled); _appPipe.Start(); } _agentLauncher.Reconcile(helperWanted, _config.Dlp.AppUsage.SampleSeconds, _log); }
                     catch (Exception ex) { _log.LogWarning(ex, "Application-usage helper check failed (will retry)"); }
                     _nextAgentCheck = DateTime.UtcNow.AddSeconds(30);
                 }

@@ -65,6 +65,26 @@ public sealed class FileIndex
         }
         return best;
     }
+
+    /// <summary>
+    /// Probable origin of a file that appeared on a network share: same name and size under a path <paramref name="accept"/> allows (local / removable, never another share). The result says how sure it is:
+    /// <c>name_size_time</c> = the last-write time is identical too (a copy keeps it: strong evidence), <c>name_size</c> = only name and size (weaker). Null when nothing matches.
+    /// </summary>
+    public (string Path, string Confidence)? FindCopyEx(string name, FileStamp dest, string excludePathPrefix, DateTime notOlderThanUtc, Func<string, bool> accept)
+    {
+        if (dest.Size <= 0) return null;
+        (string Path, string Confidence)? best = null; DateTime bestSeen = DateTime.MinValue;
+        foreach (var (path, v) in _files)
+        {
+            if (v.Stamp.Size != dest.Size || v.SeenUtc < notOlderThanUtc) continue;
+            if (path.StartsWith(excludePathPrefix, StringComparison.OrdinalIgnoreCase) || !accept(path)) continue;
+            if (!string.Equals(System.IO.Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase)) continue;
+            bool timeMatch = Math.Abs((v.Stamp.LastWriteUtc - dest.LastWriteUtc).TotalSeconds) <= 2;
+            if (best is { Confidence: "name_size_time" } && !timeMatch) continue;   // a stronger candidate is already known
+            if (timeMatch || v.SeenUtc > bestSeen) { best = (path, timeMatch ? "name_size_time" : "name_size"); bestSeen = v.SeenUtc; }
+        }
+        return best;
+    }
 }
 
 /// <summary>
@@ -80,6 +100,9 @@ public sealed class FileActivitySource : IDlpSource
     private readonly HashSet<string> _indexed = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _dirs = new(StringComparer.OrdinalIgnoreCase);   // folders seen being created / renamed here: lets a later delete (which cannot be asked) be labelled a folder
     private long _seq;
+    // files that appeared on a network share and are still being written: (first seen, last touched, owner). A copy over the network is slow, so the size is only trusted once the file has been quiet for a moment.
+    private readonly Dictionary<string, (DateTime First, DateTime Last, string? User)> _pendingShare = new(StringComparer.OrdinalIgnoreCase);
+    internal const int ShareSettleSeconds = 6, ShareGiveUpSeconds = 900;
 
     public FileActivitySource(IFileEnvironment env, FileIndex index, Func<DateTime>? now = null, string? host = null)
     { _env = env; _index = index; _now = now ?? (() => DateTime.UtcNow); _host = host; }
@@ -108,7 +131,63 @@ public sealed class FileActivitySource : IDlpSource
             if (Ignored(raw.Path, cfg)) continue;
             var e = Map(raw, cfg); if (e is not null) res.Add((NextSeq(e.OccurredUtc), e));
         }
+        SettleShareCopies(cfg, res, max);
         return res.Where(r => r.Item1 > afterPosition).OrderBy(r => r.Item1).Take(max).ToList();
+    }
+
+    /// <summary>
+    /// A file that appeared on a network share is matched with its probable source once it has stopped growing. Only files whose source this Collector also knows (a watched folder) can be matched;
+    /// anything else stays an ordinary "file created" event on the share. The match says how sure it is (see FileIndex.FindCopyEx); nothing is guessed when there is no match.
+    /// </summary>
+    private void SettleShareCopies(DlpConfig cfg, List<(long, DlpEvent)> res, int max)
+    {
+        if (_pendingShare.Count == 0) return;
+        var now = _now();
+        foreach (var (path, t) in _pendingShare.ToList())
+        {
+            if (res.Count >= max) break;
+            if ((now - t.First).TotalSeconds > ShareGiveUpSeconds) { _pendingShare.Remove(path); continue; }
+            if ((now - t.Last).TotalSeconds < ShareSettleSeconds) continue;
+            _pendingShare.Remove(path);
+            var st = _env.Stat(path); if (st is null) continue;   // gone again: nothing reliable
+            _index.Set(path, st, now);
+            var hit = _index.FindCopyEx(System.IO.Path.GetFileName(path), st, ShareRoot(path), now.AddHours(-24), p => _env.RootKind(p) != "network");
+            if (hit is null) continue;
+            res.Add((NextSeq(now), MakeShareCopy(now, path, hit.Value.Path, st.Size, hit.Value.Confidence, "copy", t.User, cfg)));
+        }
+    }
+
+    /// <summary>The share a path lives on (\\server\share\) or the drive root of a mapped drive.</summary>
+    internal static string ShareRoot(string path)
+    {
+        if (path.StartsWith(@"\\"))
+        {
+            var parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2) return @"\\" + parts[0] + "\\" + parts[1] + "\\";
+        }
+        return System.IO.Path.GetPathRoot(path) ?? "";
+    }
+
+    /// <summary>The server name of a UNC path (lower case), null for a mapped drive letter. "tsclient" is the Remote Desktop drive redirection: the user's OWN computer behind an RDP session.</summary>
+    internal static string? ShareHost(string path)
+    {
+        if (!path.StartsWith(@"\\")) return null;
+        var parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 1 ? new string(parts[0].Where(c => !char.IsControl(c)).ToArray()).ToLowerInvariant() : null;
+    }
+
+    private DlpEvent MakeShareCopy(DateTime at, string destPath, string? sourcePath, long size, string confidence, string transfer, string? user, DlpConfig cfg)
+    {
+        string mode = cfg.Files.PathMode; string name = System.IO.Path.GetFileName(destPath); string? host = ShareHost(destPath);
+        string? who = Clean(user), whoSource = who is null ? null : "file_owner";
+        if (who is null || IsSystemAccount(who)) { who = Clean(_env.SessionUser()); whoSource = who is null ? null : "session"; }
+        var d = new Dictionary<string, object?>
+        {
+            ["name"] = DlpPrivacy.Name(name, mode == "full" ? "full" : "hash", 260), ["extension"] = Ext(name), ["path"] = Shape(destPath, mode, folderOnly: false), ["size_bytes"] = size, ["user"] = who, ["user_source"] = whoSource,
+            ["root_kind"] = "network", ["share"] = host, ["via"] = host == "tsclient" ? "rdp_drive" : "smb", ["transfer"] = transfer, ["confidence"] = confidence, ["source"] = "fsw",
+        };
+        if (sourcePath is not null) { d["source_path"] = Shape(sourcePath, mode, folderOnly: false); d["source_kind"] = _env.RootKind(sourcePath); }
+        return new DlpEvent(DlpEvent.MakeUid("share", _host, destPath, sourcePath, at.Ticks, size), "file_copied_to_share", at, _host, d);
     }
 
     /// <summary>
@@ -162,10 +241,12 @@ public sealed class FileActivitySource : IDlpSource
                 var (st, src) = Observe(raw, path);
                 if (st is null && raw.IsDirectory is null && string.IsNullOrEmpty(System.IO.Path.GetExtension(path))) return null;   // a folder (or a nameless file that is already gone): cannot be told apart
                 if (st is not null) _index.Set(path, st, raw.AtUtc);   // only a size that was really read is remembered
+                if (kind == "network" && raw.IsDirectory != true) { if (_pendingShare.Count > 2000) _pendingShare.Clear(); _pendingShare[path] = (raw.AtUtc, raw.AtUtc, _env.Owner(path)); }
                 return Make("file_created", raw.AtUtc, path, null, st?.Size, _env.Owner(path), kind, cfg, "fsw", isDirectory: st is not null ? false : raw.IsDirectory, sizeSource: src);
             }
             case RawFileKind.Changed:
             {
+                if (_pendingShare.TryGetValue(path, out var pend)) _pendingShare[path] = (pend.First, raw.AtUtc, pend.User);   // still being written: the quiet period starts over
                 if (raw.IsDirectory == true || _dirs.Contains(path)) return null;   // the timestamp of a folder changes whenever something inside it changes: noise
                 var (st, src) = Observe(raw, path); var known = _index.Get(path);
                 if (st is not null) _index.Set(path, st, raw.AtUtc);   // the last-known size is refreshed by EVERY change, also by the ones folded into one event below
@@ -193,6 +274,8 @@ public sealed class FileActivitySource : IDlpSource
                 }
                 var known = old.Length > 0 ? _index.Get(old) : null; if (old.Length > 0) _index.Remove(old);
                 var (st, src) = Observe(raw, path);
+                if (moved && kind == "network" && old.Length > 0 && _env.RootKind(old) != "network" && st is not null)   // a file taken from a computer folder into a share: the origin is KNOWN, not guessed
+                { _index.Set(path, st, raw.AtUtc); return MakeShareCopy(raw.AtUtc, path, old, st.Size, "path", "move", _env.Owner(path), cfg); }
                 var best = st ?? known; if (best is not null) _index.Set(path, best, raw.AtUtc);   // no placeholder entry when nothing is known
                 return Make(moved ? "file_moved" : "file_renamed", raw.AtUtc, path, old, st?.Size ?? known?.Size, _env.Owner(path), kind, cfg, "fsw", isDirectory: best is not null ? false : raw.IsDirectory, sizeSource: st is not null ? src : (known is not null ? "last_known" : null));
             }
@@ -238,6 +321,7 @@ public sealed class FileActivitySource : IDlpSource
             ["name"] = DlpPrivacy.Name(name, mode == "full" ? "full" : "hash", 260), ["extension"] = Ext(name), ["path"] = Shape(path, mode, folderOnly: false),
             ["size_bytes"] = size, ["user"] = user, ["user_source"] = userSource, ["root_kind"] = rootKind, ["source"] = source,
         };
+        if (rootKind == "network" && ShareHost(path) is { Length: > 0 } sh) { d["share"] = sh; if (sh == "tsclient") d["via"] = "rdp_drive"; }   // which server; \\tsclient = the Remote Desktop drive redirection
         if (isDirectory is not null) d["is_directory"] = isDirectory.Value;   // true = a folder, false = a file; absent = could not be told (e.g. already deleted)
         if (size is not null && sizeSource is not null) d["size_source"] = sizeSource;   // event | processing | last_known | rescan: where the number comes from
         if (oldPath is { Length: > 0 }) { d["old_path"] = Shape(oldPath, mode, folderOnly: false); d["old_name"] = DlpPrivacy.Name(System.IO.Path.GetFileName(oldPath), mode == "full" ? "full" : "hash", 260); }

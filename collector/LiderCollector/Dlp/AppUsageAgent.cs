@@ -43,15 +43,23 @@ public static class ForegroundSampler
         if (h == IntPtr.Zero) return false; CloseDesktop(h); return true;
     }
 
-    public static (string? Process, string? Title) Foreground()
+    /// <summary>The executable name (not the path) of the process that owns a window; null when it cannot be read.</summary>
+    public static string? ProcessNameOf(IntPtr window)
     {
-        var w = GetForegroundWindow(); if (w == IntPtr.Zero) return (null, null);
-        GetWindowThreadProcessId(w, out uint pid); string? name = null;
+        if (window == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(window, out uint pid); string? name = null;
         var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (h != IntPtr.Zero)
         {
             try { var sb = new StringBuilder(520); int n = sb.Capacity; if (QueryFullProcessImageName(h, 0, sb, ref n)) name = Path.GetFileName(sb.ToString(0, n)); } finally { CloseHandle(h); }
         }
+        return name;
+    }
+
+    public static (string? Process, string? Title) Foreground()
+    {
+        var w = GetForegroundWindow(); if (w == IntPtr.Zero) return (null, null);
+        string? name = ProcessNameOf(w);
         var t = new StringBuilder(256); GetWindowText(w, t, t.Capacity);
         return (name, t.Length == 0 ? null : t.ToString());
     }
@@ -69,7 +77,10 @@ public static class ForegroundSampler
 }
 
 /// <summary>The wire form of one sample between the helper and the service (one JSON line). The USER and SESSION are not trusted from the line: the service takes them from the pipe client's identity.</summary>
-public sealed record AppSampleWire(string T, string? P, string? W, int I, bool L);
+/// <param name="CC">clipboard changes since the previous sample (a COUNT; 0 = none). Added in 1.7.0: an older helper simply never sends it, an older service ignores it.</param>
+/// <param name="CO">process that owns the clipboard (name only)</param>
+/// <param name="CK">kinds of data on the clipboard (text,files,image,other): kinds only, never content</param>
+public sealed record AppSampleWire(string T, string? P, string? W, int I, bool L, int CC = 0, string? CO = null, string? CK = null);
 
 /// <summary>Service side: a named pipe the per-session helpers connect to. The user and session of every sample come from the connecting process (impersonation), never from what it claims.</summary>
 public sealed class AppUsagePipeServer : IDisposable
@@ -77,8 +88,13 @@ public sealed class AppUsagePipeServer : IDisposable
     public const string PipeName = "LiderCollector.AppUsage";
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetNamedPipeClientSessionId(IntPtr pipe, out uint sessionId);
     private readonly AppSampleBuffer _buf; private readonly CancellationTokenSource _cts = new(); private Task? _loop; private readonly Func<string?> _titleMode;
+    private readonly ClipboardBuffer? _clip; private readonly Func<bool> _appsOn, _clipOn;
 
-    public AppUsagePipeServer(AppSampleBuffer buf, Func<string?>? titleMode = null) { _buf = buf; _titleMode = titleMode ?? (() => "none"); }
+    /// <param name="clip">where clipboard activity goes (null = never kept)</param>
+    /// <param name="appsOn">false = application samples are dropped on arrival (a switched-off source collects nothing, not even into memory)</param>
+    /// <param name="clipOn">false = clipboard activity is dropped on arrival</param>
+    public AppUsagePipeServer(AppSampleBuffer buf, Func<string?>? titleMode = null, ClipboardBuffer? clip = null, Func<bool>? appsOn = null, Func<bool>? clipOn = null)
+    { _buf = buf; _titleMode = titleMode ?? (() => "none"); _clip = clip; _appsOn = appsOn ?? (() => true); _clipOn = clipOn ?? (() => false); }
 
     /// <summary>Last problem seen (diagnostics only; never contains sample data).</summary>
     public string? LastError { get; private set; }
@@ -125,7 +141,9 @@ public sealed class AppUsagePipeServer : IDisposable
                     if (line.Length > 2000) continue;
                     if (user is null) { try { s.RunAsClient(() => { user = WindowsIdentity.GetCurrent().Name; }); } catch { return; } }
                     var w = JsonSerializer.Deserialize<AppSampleWire>(line); if (w is null) continue;
-                    _buf.Add(Parse(w, session, user));
+                    var sample = Parse(w, session, user);
+                    if (_appsOn()) _buf.Add(sample);
+                    if (w.CC > 0 && _clip is not null && _clipOn()) _clip.Add(ParseClipboard(w, sample));
                 }
             }
             catch (Exception ex) { LastError = "client: " + ex.GetType().Name + ": " + ex.Message; /* a misbehaving client only loses its own connection */ }
@@ -140,6 +158,16 @@ public sealed class AppUsagePipeServer : IDisposable
         string? proc = w.P is { Length: > 0 } ? new string(w.P.Where(c => !char.IsControl(c)).ToArray()) : null; if (proc is { Length: > 150 }) proc = proc[..150];
         string? title = w.W is { Length: > 0 } ? new string(w.W.Where(c => !char.IsControl(c)).ToArray()) : null; if (title is { Length: > 300 }) title = title[..300];
         return new AppSample(at, session, user, proc, title, Math.Clamp(w.I, 0, 86400 * 7), w.L);
+    }
+
+    /// <summary>The clipboard part of a line: a count, an owner process name and format KINDS. Anything else in the field is dropped.</summary>
+    internal static ClipboardSample ParseClipboard(AppSampleWire w, AppSample s)
+    {
+        string? owner = w.CO is { Length: > 0 } ? new string(w.CO.Where(c => !char.IsControl(c)).ToArray()) : null; if (owner is { Length: > 150 }) owner = owner[..150];
+        var allowed = new[] { "text", "files", "image", "other" };
+        var kinds = (w.CK ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToLowerInvariant()).Where(x => allowed.Contains(x)).Distinct().ToList();
+        if (kinds.Count == 0) kinds.Add("other");
+        return new ClipboardSample(s.AtUtc, s.SessionId, s.User, owner, Math.Clamp(w.CC, 1, 1000), kinds);
     }
 
     public void Dispose() { _cts.Cancel(); }
@@ -165,16 +193,19 @@ public static class AppUsageAgent
     public static async Task<int> RunAsync(int sampleSeconds, int servicePid, CancellationToken ct, TextWriter? stdout = null)
     {
         int session = Process.GetCurrentProcess().SessionId; sampleSeconds = Math.Clamp(sampleSeconds, 2, 60);
-        NamedPipeClientStream? pipe = null; StreamWriter? w = null;
+        NamedPipeClientStream? pipe = null; StreamWriter? w = null; uint? clipSeq = null;
         while (!ct.IsCancellationRequested)
         {
             if (servicePid > 0) { try { Process.GetProcessById(servicePid); } catch { return 0; } }
             var s = ForegroundSampler.Take(session, null);
+            // clipboard: only the change COUNTER, the kinds on it and the owner's process name are read (the clipboard is never opened); the service keeps it only when the policy switches clipboard monitoring on
+            int cc = 0; string? co = null, ck = null;
+            try { uint seq = ClipboardSampler.Sequence(); cc = ClipboardSampler.Delta(clipSeq, seq); clipSeq = seq; if (cc > 0) { co = ClipboardSampler.Owner(); ck = string.Join(",", ClipboardSampler.Kinds()); } } catch { cc = 0; }
             if (stdout is not null) await stdout.WriteLineAsync(JsonSerializer.Serialize(new { s.AtUtc, s.Process, s.IdleSeconds, s.Locked }));
             try
             {
                 if (pipe is null || !pipe.IsConnected) { pipe?.Dispose(); pipe = ConnectWriteOnly(); w = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true }; }
-                await w!.WriteLineAsync(JsonSerializer.Serialize(new AppSampleWire(s.AtUtc.ToString("O"), s.Process, s.Title, s.IdleSeconds, s.Locked)));
+                await w!.WriteLineAsync(JsonSerializer.Serialize(new AppSampleWire(s.AtUtc.ToString("O"), s.Process, s.Title, s.IdleSeconds, s.Locked, cc, co, ck)));
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex) { LastError = ex.GetType().Name + ": " + ex.Message; try { pipe?.Dispose(); } catch { } pipe = null; }   // the service restarts: reconnect on the next sample

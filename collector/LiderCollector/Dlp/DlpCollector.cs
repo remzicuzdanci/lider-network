@@ -35,7 +35,7 @@ public sealed class FileDlpState : IDlpStateStore
     }
 }
 
-public sealed record DlpRunResult(int Read, int Sent, int Queued, int Dropped);
+public sealed record DlpRunResult(int Read, int Sent, int Queued, int Dropped, int Filtered = 0);
 
 /// <summary>State of one source, reported to the server in the heartbeat (no event data): ok | unavailable | error.</summary>
 public sealed record DlpSourceStatus(string Source, string State, string? Message, DateTime AtUtc);
@@ -60,7 +60,7 @@ public sealed class DlpCollector
 
     public async Task<DlpRunResult> RunAsync(bool online, CancellationToken ct)
     {
-        int read = 0, sent = 0, queued = 0, dropped = 0;
+        int read = 0, sent = 0, queued = 0, dropped = 0, filtered = 0;
         if (!_cfg.Enabled) return new(0, 0, 0, 0);
         foreach (var src in _sources)
         {
@@ -75,6 +75,9 @@ public sealed class DlpCollector
             IReadOnlyList<(long Position, DlpEvent Event)> items;
             try { items = src.ReadNew(pos, _cfg.EffectiveMaxPerPoll, _cfg); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "DLP source {Source} could not be read", src.Name); Set(src.Name, "error", ex.GetType().Name + ": " + ex.Message); continue; }
+            int skipped = 0;
+            if (_cfg.OnlyUsers.Count > 0) items = DlpUserScope.Filter(items, _cfg.OnlyUsers, out skipped);
+            filtered += skipped;
             Set(src.Name, "ok", null);
             read += items.Count;
 
@@ -99,6 +102,37 @@ public sealed class DlpCollector
             }
         }
         if (sent + queued > 0) _log.LogInformation("DLP: {Sent} event(s) sent, {Queued} queued.", sent, queued);
-        return new(read, sent, queued, dropped);
+        return new(read, sent, queued, dropped, filtered);
+    }
+}
+
+/// <summary>
+/// A user-group policy collects only what the group's accounts do. Events of other users - and events that cannot be attributed to a user at all - are replaced by "skipped" markers, so the read position
+/// still moves past them but nothing about them is sent or queued. Same account matching as the server: a full account equals a member, or the part after "\" equals a member without a domain.
+/// </summary>
+public static class DlpUserScope
+{
+    public static bool Same(string actor, string member)
+    {
+        string a = actor.Trim().ToLowerInvariant(), m = member.Trim().ToLowerInvariant();
+        if (a.Length == 0 || m.Length == 0) return false;
+        if (a == m) return true;
+        int i = a.LastIndexOf('\\');
+        return !m.Contains('\\') && i >= 0 && a[(i + 1)..] == m;
+    }
+
+    public static bool Allows(IReadOnlyCollection<string> only, string? user) => only.Count == 0 || (!string.IsNullOrWhiteSpace(user) && only.Any(m => Same(user!, m)));
+
+    public static IReadOnlyList<(long Position, DlpEvent Event)> Filter(IReadOnlyList<(long Position, DlpEvent Event)> items, IReadOnlyCollection<string> only, out int skipped)
+    {
+        int n = 0; var res = new List<(long, DlpEvent)>(items.Count);
+        foreach (var (pos, e) in items)
+        {
+            if (e.Type == "skipped") { res.Add((pos, e)); continue; }
+            e.Data.TryGetValue("user", out var u);
+            if (Allows(only, u as string)) { res.Add((pos, e)); continue; }
+            n++; res.Add((pos, new DlpEvent(DlpEvent.MakeUid("skip", pos), "skipped", e.OccurredUtc, null, new Dictionary<string, object?>())));
+        }
+        skipped = n; return res;
     }
 }

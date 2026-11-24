@@ -13,6 +13,10 @@ public sealed class DlpPolicyDto
     [JsonPropertyName("app_usage")] public AppUsageDto? AppUsage { get; set; }
     [JsonPropertyName("sensitive")] public SensitiveDto? Sensitive { get; set; }
     [JsonPropertyName("rdp")] public RdpDto? Rdp { get; set; }
+    [JsonPropertyName("clipboard")] public ClipboardDto? Clipboard { get; set; }
+    [JsonPropertyName("scope")] public ScopeDto? Scope { get; set; }
+    public sealed class ClipboardDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } }
+    public sealed class ScopeDto { [JsonPropertyName("only_users")] public List<string>? OnlyUsers { get; set; } }
     public sealed class RdpDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("address_mode")] public string? AddressMode { get; set; } }
     public sealed class SensitiveDto { [JsonPropertyName("enabled")] public bool Enabled { get; set; } [JsonPropertyName("paths")] public List<string>? Paths { get; set; } [JsonPropertyName("rules")] public List<string>? Rules { get; set; } [JsonPropertyName("extensions")] public List<string>? Extensions { get; set; } [JsonPropertyName("max_file_mb")] public int? MaxFileMb { get; set; } [JsonPropertyName("custom")] public List<CustomDto>? Custom { get; set; } }
     public sealed class CustomDto { [JsonPropertyName("key")] public string? Key { get; set; } [JsonPropertyName("kind")] public string? Kind { get; set; } [JsonPropertyName("pattern")] public string? Pattern { get; set; } [JsonPropertyName("min")] public int Min { get; set; } }
@@ -38,7 +42,7 @@ public static class DlpPolicy
     public static List<object>? WithPolicyStatus(IEnumerable<DlpSourceStatus>? sources)
     {
         var l = (sources ?? Array.Empty<DlpSourceStatus>()).Select(s => (object)new { source = s.Source, state = s.State, message = s.Message, at = s.AtUtc.ToString("O") }).ToList();
-        if (AppliedHash is { } h) l.Add(new { source = "policy", state = "ok", message = h, at = DateTime.UtcNow.ToString("O") });
+        if (AppliedHash is { } h) { l.Add(new { source = "policy", state = "ok", message = h, at = DateTime.UtcNow.ToString("O") }); if (Live is { } cfg) l.Add(new { source = "policy_effective", state = "ok", message = EffectiveSummary(cfg), at = DateTime.UtcNow.ToString("O") }); }
         return l.Count > 0 ? l : null;
     }
 
@@ -60,6 +64,8 @@ public static class DlpPolicy
         if (p.AppUsage?.TitleMode is { } tm && TitleModes.Contains(tm)) cfg.AppUsage.TitleMode = tm;
         cfg.Rdp.Enabled = p.Enabled && p.Rdp?.Enabled == true;
         if (p.Rdp?.AddressMode is "full" or "none") cfg.Rdp.AddressMode = p.Rdp.AddressMode!;
+        cfg.Clipboard.Enabled = p.Enabled && p.Clipboard?.Enabled == true;
+        cfg.OnlyUsers = CleanUsers(p.Scope?.OnlyUsers);   // a policy without a scope applies to everyone: the filter is cleared, never kept from an older policy
         cfg.Sensitive.Enabled = p.Enabled && p.Sensitive?.Enabled == true;
         if (p.Sensitive?.Paths is { } sp) cfg.Sensitive.Paths = sp.Where(x => !string.IsNullOrWhiteSpace(x)).Take(10).ToList();
         if (p.Sensitive?.Rules is { } sr) cfg.Sensitive.Rules = sr.Select(x => x.ToLowerInvariant()).Where(x => SensitiveDetectors.AllRules.Contains(x)).Distinct().ToList();
@@ -70,7 +76,21 @@ public static class DlpPolicy
         return before != State(cfg);
     }
 
-    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode, c.Sensitive.Enabled, string.Join(";", c.Sensitive.Paths), string.Join(",", c.Sensitive.Rules), string.Join(",", c.Sensitive.Extensions), c.Sensitive.MaxFileMb, c.Rdp.Enabled, c.Rdp.AddressMode, string.Join(";", c.Sensitive.Custom.Select(x => x.Key + x.Kind + x.Pattern + x.Min)));
+    private static string State(DlpConfig c) => string.Join("|", c.Enabled, c.Print.Enabled, c.Print.DocumentName, c.Usb.Enabled, c.Usb.FileEvents, c.Files.Enabled, c.Files.PathMode, string.Join(";", c.Files.Paths), c.AppUsage.Enabled, c.AppUsage.TitleMode, c.Sensitive.Enabled, string.Join(";", c.Sensitive.Paths), string.Join(",", c.Sensitive.Rules), string.Join(",", c.Sensitive.Extensions), c.Sensitive.MaxFileMb, c.Rdp.Enabled, c.Rdp.AddressMode, c.Clipboard.Enabled, string.Join(";", c.OnlyUsers), string.Join(";", c.Sensitive.Custom.Select(x => x.Key + x.Kind + x.Pattern + x.Min)));
+
+    /// <summary>Accounts of a user-group policy: trimmed, lower-cased, no control characters, at most 200.</summary>
+    public static List<string> CleanUsers(List<string>? users) => (users ?? new()).Select(u => new string((u ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim().ToLowerInvariant()).Where(u => u.Length is > 0 and <= 190).Distinct().Take(200).ToList();
+
+    /// <summary>What this Collector is REALLY running after the policy was applied, e.g. "files=1,usb=0,...". Reported in the heartbeat so the panel can compare it with what the policy says (verification, not just receipt).</summary>
+    public static string EffectiveSummary(DlpConfig c) => string.Join(",", new[]
+    {
+        "on=" + B(c.Enabled), "print=" + B(c.Enabled && c.Print.Enabled), "usb=" + B(c.Enabled && c.Usb.Enabled), "files=" + B(c.Enabled && c.Files.Enabled), "apps=" + B(c.Enabled && c.AppUsage.Enabled),
+        "sensitive=" + B(c.Enabled && c.Sensitive.Enabled), "rdp=" + B(c.Enabled && c.Rdp.Enabled), "clipboard=" + B(c.Enabled && c.Clipboard.Enabled), "users=" + c.OnlyUsers.Count,
+    });
+    private static string B(bool v) => v ? "1" : "0";
+
+    /// <summary>The configuration whose effective state is reported (set by the worker; null = nothing applied yet).</summary>
+    public static volatile DlpConfig? Live;
 
     public static void Save(string dataPath, DlpPolicyDto p)
     {
