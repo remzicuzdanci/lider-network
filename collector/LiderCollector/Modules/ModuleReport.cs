@@ -20,6 +20,10 @@ public sealed class ModuleReport
 
     [JsonPropertyName("status")]      public string Status { get; set; } = Success;
     [JsonPropertyName("duration_ms")] public int DurationMs { get; set; }
+    /// <summary>CPU time this module run used (ms, whole process: modules run one after another, so the difference is the module's own). null when not measured.</summary>
+    [JsonPropertyName("cpu_ms")]      public int? CpuMs { get; set; }
+    /// <summary>Change of the process working set across the run (KB, can be negative after a collection). null when not measured.</summary>
+    [JsonPropertyName("mem_kb")]      public int? MemKb { get; set; }
     /// <summary>Non-fatal problems (a single WMI source failed, a value was implausible…).</summary>
     [JsonPropertyName("warnings")]    public List<string> Warnings { get; set; } = new();
     /// <summary>Why the module produced no usable data (only for Failed, or the most important Partial cause).</summary>

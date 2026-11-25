@@ -74,7 +74,7 @@ public class QueueHealthTests
         var json = System.Text.Json.JsonSerializer.Serialize(QueueHealthTracker.ToPayload(tr.Snapshot(2, null)));
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         var keys = doc.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(x => x).ToArray();
-        Assert.Equal(new[] { "consecutive_failures", "depth", "last_error", "last_error_at", "last_flush_ok", "oldest_age_seconds", "state" }, keys);
+        Assert.Equal(new[] { "bytes", "consecutive_failures", "delivered_total", "depth", "dropped_total", "failed_total", "last_drop_at", "last_drop_reason", "last_error", "last_error_at", "last_flush_ok", "oldest_age_seconds", "state" }, keys);   // 1.8.0 added bytes + totals + drop reason (counts and fixed codes only)
     }
 
     [Fact]

@@ -51,6 +51,17 @@ public sealed class CollectorConfig
     public int PerformanceIntervalSeconds { get; set; } = 300;     // 5 min
     public int EventLogIntervalSeconds { get; set; } = 60;         // 1 min
 
+    // ── Offline queue retention (what the Collector keeps while the server is unreachable) ──
+    /// <summary>At most this many queued items (oldest dropped first and reported). 0 = no limit.</summary>
+    public int QueueMaxItems { get; set; } = 20000;
+    /// <summary>At most this many megabytes of queued payloads. 0 = no limit.</summary>
+    public int QueueMaxMegabytes { get; set; } = 256;
+    /// <summary>Queued items older than this many days are dropped (reported). 0 = no limit.</summary>
+    public int QueueMaxAgeDays { get; set; } = 14;
+
+    /// <summary>Per-module overrides of the inventory cycle (module → seconds, clamped 300..86400). Empty = every module runs every cycle. Managed from the panel; the last server value is kept here so a restart keeps the schedule.</summary>
+    public Dictionary<string, int> ModuleIntervalSeconds { get; set; } = new();
+
     /// <summary>
     /// Delta synchronisation (1.3.0): send only modules whose content changed since the server last acknowledged them.
     /// false = every inventory cycle sends everything (the 1.2.0 behaviour). A server without delta support turns it off by itself.

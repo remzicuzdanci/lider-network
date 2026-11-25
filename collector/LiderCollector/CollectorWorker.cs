@@ -46,6 +46,8 @@ public sealed class CollectorWorker : BackgroundService
     private readonly IReadOnlyList<ICollectorModule> _modules;
     private readonly CollectorState _state;
     private readonly DeltaSync _delta = new();          // in-memory only: every service start begins with a complete inventory
+    private readonly ModuleSchedule _schedule = new();      // per-module intervals; a module that is not due is not collected (absent from the cycle = delta sync leaves it alone)
+    private volatile bool _rescheduleInventory;
     private InventoryDispatcher _dispatcher = null!;
     private const int ModuleTimeoutSeconds = 180;
 
@@ -73,11 +75,12 @@ public sealed class CollectorWorker : BackgroundService
         ILoggerFactory loggerFactory)
     {
         _config = config;
+        _schedule.SetOverrides(config.ModuleIntervalSeconds);
         _secure = secure;
         _queue = queue;
         _flusher = new QueueFlusher(queue, SendQueuedItemAsync);
         _queueHealth = new QueueHealthTracker();
-        api.QueueStatusProvider = () => QueueHealthTracker.ToPayload(_queueHealth.Snapshot(queue.Count(), queue.OldestCreated()));
+        api.QueueStatusProvider = () => QueueHealthTracker.ToPayload(_queueHealth.Snapshot(queue.Count(), queue.OldestCreated(), queue.SizeBytes()));
         // the last policy the server sent survives a restart; the DLP collector always exists, it just does nothing while the master switch is off
         LiderCollector.Dlp.DlpPolicy.Apply(config.Dlp, LiderCollector.Dlp.DlpPolicy.Load(config.DataPath));
         LiderCollector.Dlp.DlpPolicy.Live = config.Dlp;
@@ -138,6 +141,7 @@ public sealed class CollectorWorker : BackgroundService
         await _update.ReportPendingResultAsync(stoppingToken);
 
         // Flush any items queued during a previous offline session before starting the loop.
+        if (_queue.QuarantinedFile is { } bad) { _log.LogError("The offline queue file was unreadable and was moved aside to {File}; a fresh queue was started.", bad); _queueHealth.RecordDropped(1, "queue_file_corrupt"); }
         long pending = _queue.Count();
         if (pending > 0)
         {
@@ -206,10 +210,11 @@ public sealed class CollectorWorker : BackgroundService
                 }
 
                 // ── Inventory sync ────────────────────────────────────────────
+                if (_rescheduleInventory) { _rescheduleInventory = false; var soonest = DateTime.UtcNow.AddSeconds(_schedule.TickSeconds(_config.InventorySyncIntervalSeconds)); if (soonest < nextInventory) nextInventory = soonest; }
                 if (DateTime.UtcNow >= nextInventory)
                 {
                     await RunInventorySyncAsync(identity, stoppingToken);
-                    nextInventory = DateTime.UtcNow.AddSeconds(_config.InventorySyncIntervalSeconds);
+                    nextInventory = DateTime.UtcNow.AddSeconds(_schedule.TickSeconds(_config.InventorySyncIntervalSeconds));   // wakes up as often as the shortest module interval
                 }
 
                 // ── Performance metrics ───────────────────────────────────────
@@ -474,6 +479,13 @@ public sealed class CollectorWorker : BackgroundService
                         _config.InventorySyncIntervalSeconds = resp.SyncInterval;
                         _config.Save();
                     }
+                    if (resp.ModuleIntervals != null && _schedule.SetOverrides(resp.ModuleIntervals))   // null = older server: keep what is configured
+                    {
+                        _config.ModuleIntervalSeconds = new Dictionary<string, int>(_schedule.Overrides);
+                        _config.Save();
+                        _rescheduleInventory = true;   // the loop re-evaluates its wake-up time at the next pass
+                        _log.LogInformation("Module intervals updated by the server: {Count} override(s).", _schedule.Overrides.Count);
+                    }
                     if (resp.Dlp != null) LiderCollector.Dlp.DlpPolicy.AppliedHash = LiderCollector.Dlp.DlpPolicy.SanitizeHash(resp.DlpHash);
                     if (resp.Dlp != null && LiderCollector.Dlp.DlpPolicy.Apply(_config.Dlp, resp.Dlp))
                     {
@@ -541,11 +553,15 @@ public sealed class CollectorWorker : BackgroundService
             foreach (var module in _modules)
             {
                 if (!IsModuleEnabled(module.Name)) { status[module.Name] = ModuleReport.ForDisabled(); continue; }   // say so: a switched-off module is neither missing nor failed
+                if (module.Name != "event_log" && ModuleSchedule.Schedulable.Contains(module.Name) && !_schedule.IsDue(module.Name, _config.InventorySyncIntervalSeconds)) continue;   // not due: neither collected nor mentioned, the server keeps what it has
+                _schedule.MarkRun(module.Name);
                 // Event log runs on its own faster schedule (RunEventLogAsync).
                 // Skip it here to avoid double-delivery during inventory.
                 if (module.Name == "event_log") continue;
                 var report = new ModuleReport();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                var proc = System.Diagnostics.Process.GetCurrentProcess(); TimeSpan cpu0 = TimeSpan.Zero; long ws0 = 0;
+                try { cpu0 = proc.TotalProcessorTime; ws0 = proc.WorkingSet64; } catch { }
                 try
                 {
                     // WMI calls are synchronous: run on the pool and bound the wait so one hung provider cannot stall the cycle.
@@ -567,8 +583,11 @@ public sealed class CollectorWorker : BackgroundService
                     _log.LogWarning(ex, "Module {Name} error", module.Name);
                 }
                 if (report.DurationMs == 0) report.DurationMs = (int)sw.ElapsedMilliseconds;
+                try { proc.Refresh(); report.CpuMs = (int)Math.Max(0, (proc.TotalProcessorTime - cpu0).TotalMilliseconds); report.MemKb = (int)((proc.WorkingSet64 - ws0) / 1024); } catch { }
                 status[module.Name] = report;
             }
+
+            if (data.Count == 0 && status.Count == 0) return;   // no module was due in this tick: nothing to send (heartbeat still keeps the collector online)
 
             var collectedAt = DateTime.UtcNow;
             InventoryPayload Build(DeltaSync.Plan plan) => new InventoryPayload
@@ -691,7 +710,9 @@ public sealed class CollectorWorker : BackgroundService
 
     private async Task FlushQueueAsync(CancellationToken ct)
     {
-        _queue.PurgeExceeded(maxAttempts: 20);
+        _queueHealth.RecordDropped(_queue.PurgeExceeded(maxAttempts: 20), "failed_too_often");
+        var (dropped, why) = _queue.EnforceLimits(_config.QueueMaxItems, _config.QueueMaxMegabytes * 1024L * 1024L, _config.QueueMaxAgeDays * 86400L);
+        if (dropped > 0) { _queueHealth.RecordDropped(dropped, why ?? "limit"); _log.LogWarning("Offline queue limit reached ({Why}): {Count} oldest item(s) dropped.", why, dropped); }
         var st = await _flusher.FlushAsync(ct);   // paced (<= 30/min, <= 20 per call); HTTP 429 backs off instead of counting as a failure
         _queueHealth.Record(st);
         if (st.Delivered > 0) _log.LogInformation("Flushed {Count} queued items ({Left} left).", st.Delivered, _queue.Count());

@@ -93,7 +93,8 @@ public sealed class UpgradeCompatibilityTests : IDisposable
         // the server accepts a heartbeat without queue_status (1.3.0 / 1.4.0 never send it); with it, only the documented keys travel
         var json = JsonSerializer.Serialize(QueueHealthTracker.ToPayload(new QueueHealthTracker().Snapshot(0, null)));
         using var doc = JsonDocument.Parse(json);
-        Assert.Equal(7, doc.RootElement.EnumerateObject().Count());
+        Assert.Equal(13, doc.RootElement.EnumerateObject().Count());   // the 7 original fields plus the 1.8.0 additions (bytes, totals, drop reason); the original ones are unchanged
+        foreach (var k in new[] { "depth", "oldest_age_seconds", "last_flush_ok", "last_error", "last_error_at", "consecutive_failures", "state" }) Assert.True(doc.RootElement.TryGetProperty(k, out _), k);
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using Xunit;
 namespace LiderCollector.Tests;
 
 /// <summary>1.7.0: user-group scope, clipboard activity (no content), share transfer detection, verified policy state.</summary>
+[Collection("DlpPolicyStatics")]   // DlpPolicy.Live / AppliedHash are process-wide: classes that touch them must not run in parallel
 public class Dlp17Tests
 {
     private static readonly DateTime T0 = new(2026, 11, 24, 9, 0, 0, DateTimeKind.Utc);

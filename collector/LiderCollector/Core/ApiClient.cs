@@ -349,6 +349,8 @@ public sealed class ApiClient : IDisposable
         [JsonPropertyName("collector_id")] public int CollectorId { get; set; }
         [JsonPropertyName("sync_interval")] public int SyncInterval { get; set; }
         [JsonPropertyName("modules_enabled")] public List<string> ModulesEnabled { get; set; } = new();
+        /// <summary>Per-module collection intervals chosen in the panel (seconds). null = the server says nothing (older server): keep what is configured; {} = no overrides.</summary>
+        [JsonPropertyName("module_intervals")] public Dictionary<string, int>? ModuleIntervals { get; set; }
     }
 
     /// <summary>Heartbeat status returned by <see cref="CheckinAsync"/>.</summary>
@@ -370,6 +372,8 @@ public sealed class ApiClient : IDisposable
     {
         [JsonPropertyName("sync_interval")] public int SyncInterval { get; set; }
         [JsonPropertyName("modules_enabled")] public List<string> ModulesEnabled { get; set; } = new();
+        /// <summary>Per-module collection intervals chosen in the panel (seconds). null = the server says nothing (older server): keep what is configured; {} = no overrides.</summary>
+        [JsonPropertyName("module_intervals")] public Dictionary<string, int>? ModuleIntervals { get; set; }
         [JsonPropertyName("config_updated")] public bool ConfigUpdated { get; set; }
         // Update availability — set by server when a newer agent version is available for this collector's channel
         [JsonPropertyName("update_available")] public bool UpdateAvailable { get; set; }

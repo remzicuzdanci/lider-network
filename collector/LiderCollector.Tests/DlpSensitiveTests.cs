@@ -183,6 +183,7 @@ public class SensitiveCustomRuleTests : IDisposable
     }
 }
 
+[Collection("DlpPolicyStatics")]
 public class DlpPolicyDeploymentStatusTests
 {
     [Theory]
@@ -196,10 +197,10 @@ public class DlpPolicyDeploymentStatusTests
     [Fact]
     public void The_heartbeat_carries_the_policy_fingerprint_as_its_own_source_and_nothing_when_there_is_nothing_to_say()
     {
-        var before = DlpPolicy.AppliedHash;
+        var before = DlpPolicy.AppliedHash; var beforeLive = DlpPolicy.Live;
         try
         {
-            DlpPolicy.AppliedHash = null;
+            DlpPolicy.AppliedHash = null; DlpPolicy.Live = null;
             Assert.Null(DlpPolicy.WithPolicyStatus(null));
             var src = new[] { new DlpSourceStatus("files", "ok", null, DateTime.UtcNow) };
             Assert.Single(DlpPolicy.WithPolicyStatus(src)!);
@@ -208,6 +209,6 @@ public class DlpPolicyDeploymentStatusTests
             var json = System.Text.Json.JsonSerializer.Serialize(l); Assert.Contains("\"source\":\"policy\"", json); Assert.Contains("0123456789abcdef", json);
             Assert.Single(DlpPolicy.WithPolicyStatus(null)!);
         }
-        finally { DlpPolicy.AppliedHash = before; }
+        finally { DlpPolicy.AppliedHash = before; DlpPolicy.Live = beforeLive; }
     }
 }

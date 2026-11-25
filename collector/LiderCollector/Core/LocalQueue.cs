@@ -13,21 +13,100 @@ public sealed class LocalQueue : IDisposable, IQueueStore, LiderCollector.Dlp.IQ
     private readonly SqliteConnection _conn;
     private readonly object _lock = new();
 
+    /// <summary>Set when the queue file was unreadable at start: the damaged file was moved aside (kept for analysis) and a fresh queue started instead of crash-looping.</summary>
+    public string? QuarantinedFile { get; private set; }
+
     public LocalQueue(string dbPath)
     {
-        _conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadWriteCreate;");
-        _conn.Open();
-        Execute("PRAGMA journal_mode=WAL;");
-        Execute("PRAGMA synchronous=NORMAL;");
-        Execute("""
-            CREATE TABLE IF NOT EXISTS queue (
-                id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                endpoint  TEXT    NOT NULL,
-                payload   TEXT    NOT NULL,
-                created   INTEGER NOT NULL DEFAULT (unixepoch()),
-                attempts  INTEGER NOT NULL DEFAULT 0
-            );
-            """);
+        SqliteConnection? c = null;
+        try { c = OpenRaw(dbPath); if (!QuickCheck(c)) { c.Dispose(); c = null; } }
+        catch { c?.Dispose(); c = null; }
+        if (c is null)
+        {
+            QuarantinedFile = Quarantine(dbPath);
+            c = OpenRaw(dbPath);
+        }
+        _conn = c;
+    }
+
+    private static SqliteConnection OpenRaw(string dbPath)
+    {
+        var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadWriteCreate;Pooling=False;");
+        try
+        {
+            conn.Open();
+            Run(conn, "PRAGMA journal_mode=WAL;");
+            Run(conn, "PRAGMA synchronous=FULL;");     // a queued item survives a power loss / service kill (WAL + FULL: committed = on disk)
+            Run(conn, """
+                CREATE TABLE IF NOT EXISTS queue (
+                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    endpoint  TEXT    NOT NULL,
+                    payload   TEXT    NOT NULL,
+                    created   INTEGER NOT NULL DEFAULT (unixepoch()),
+                    attempts  INTEGER NOT NULL DEFAULT 0
+                );
+                """);
+            return conn;
+        }
+        catch { conn.Dispose(); throw; }   // never leave a handle on a damaged file: it has to be moved aside
+    }
+
+    private static void Run(SqliteConnection c, string sql) { using var cmd = c.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
+
+    private static bool QuickCheck(SqliteConnection c)
+    {
+        using var cmd = c.CreateCommand(); cmd.CommandText = "PRAGMA quick_check;";
+        return string.Equals(cmd.ExecuteScalar()?.ToString(), "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? Quarantine(string dbPath)
+    {
+        try
+        {
+            SqliteConnection.ClearAllPools();
+            string moved = dbPath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+            if (File.Exists(dbPath)) File.Move(dbPath, moved);
+            foreach (var ext in new[] { "-wal", "-shm" }) try { File.Delete(dbPath + ext); } catch { }
+            return moved;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Bytes the queued payloads occupy (the disk the queue consumes is at least this).</summary>
+    public long SizeBytes()
+    {
+        lock (_lock)
+        {
+            var cmd = _conn.CreateCommand();
+            cmd.CommandText = "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM queue;";
+            return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+        }
+    }
+
+    /// <summary>
+    /// Retention limits: items older than <paramref name="maxAgeSeconds"/> go first, then the OLDEST items until the count and the byte size are within bounds. Returns what was dropped and why
+    /// (age | items | size) so the loss is reported, never silent. A limit of 0 switches that limit off.
+    /// </summary>
+    public (int Dropped, string? Reason) EnforceLimits(long maxItems, long maxBytes, long maxAgeSeconds)
+    {
+        lock (_lock)
+        {
+            int dropped = 0; string? reason = null;
+            int Exec(string sql, params (string, object)[] p) { var c = _conn.CreateCommand(); c.CommandText = sql; foreach (var (k, v) in p) c.Parameters.AddWithValue(k, v); return c.ExecuteNonQuery(); }
+            if (maxAgeSeconds > 0) { int n = Exec("DELETE FROM queue WHERE created < unixepoch() - $a;", ("$a", maxAgeSeconds)); if (n > 0) { dropped += n; reason = "age"; } }
+            if (maxItems > 0)
+            {
+                var c = _conn.CreateCommand(); c.CommandText = "SELECT COUNT(*) FROM queue;"; long count = Convert.ToInt64(c.ExecuteScalar() ?? 0L);
+                if (count > maxItems) { int n = Exec("DELETE FROM queue WHERE id IN (SELECT id FROM queue ORDER BY id LIMIT $n);", ("$n", count - maxItems)); if (n > 0) { dropped += n; reason = "items"; } }
+            }
+            if (maxBytes > 0)
+            {
+                // keep the NEWEST items whose cumulative size fits the budget, drop everything older (one statement)
+                int n = Exec("DELETE FROM queue WHERE id IN (SELECT id FROM (SELECT id, SUM(LENGTH(payload)) OVER (ORDER BY id DESC) AS keep FROM queue) WHERE keep > $m);", ("$m", maxBytes));
+                if (n > 0) { dropped += n; reason = "size"; }
+            }
+            return (dropped, reason);
+        }
     }
 
     /// <summary>Enqueue a payload for later delivery to the given API endpoint path.</summary>
@@ -92,14 +171,14 @@ public sealed class LocalQueue : IDisposable, IQueueStore, LiderCollector.Dlp.IQ
     }
 
     /// <summary>Remove items that have failed too many times (poison messages).</summary>
-    public void PurgeExceeded(int maxAttempts = 20)
+    public int PurgeExceeded(int maxAttempts = 20)
     {
         lock (_lock)
         {
             var cmd = _conn.CreateCommand();
             cmd.CommandText = "DELETE FROM queue WHERE attempts >= $max;";
             cmd.Parameters.AddWithValue("$max", maxAttempts);
-            cmd.ExecuteNonQuery();
+            return cmd.ExecuteNonQuery();
         }
     }
 
