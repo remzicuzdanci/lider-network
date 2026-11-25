@@ -47,12 +47,14 @@ public sealed class HyperVModule : IVirtualizationModule
                 SyncType      = "full",
             };
 
+            var volumes = ReadVolumes();
             payload.Hosts.Add(CollectLocalHost(scope));
-            payload.VMs.AddRange(CollectVMs(scope));
+            payload.VMs.AddRange(CollectVMs(scope, volumes));
+            payload.Datastores.AddRange(HyperVUsage.Datastores(payload.VMs, volumes));   // the volumes that really hold VM disks (local volumes and Cluster Shared Volumes)
             payload.Networks.AddRange(CollectNetworks(scope));
 
-            _log.LogInformation("Hyper-V: {Hosts} host, {VMs} VMs, {Nets} networks.",
-                payload.Hosts.Count, payload.VMs.Count, payload.Networks.Count);
+            _log.LogInformation("Hyper-V: {Hosts} host, {VMs} VMs, {Stores} storage volumes, {Nets} networks.",
+                payload.Hosts.Count, payload.VMs.Count, payload.Datastores.Count, payload.Networks.Count);
 
             return Task.FromResult<object?>(payload);
         }
@@ -136,12 +138,60 @@ public sealed class HyperVModule : IVirtualizationModule
         }
         catch { }
 
+        ReadCluster(host);
+
         return host;
+    }
+
+    /// <summary>
+    /// Failover Cluster membership of this host (root\MSCluster, read-only). A host that is not clustered, or where the cluster service / namespace is absent, simply gets no cluster fields.
+    /// </summary>
+    private static void ReadCluster(VirtHostData host)
+    {
+        try
+        {
+            var cs = new ManagementScope(@"\\.\root\MSCluster");
+            cs.Connect();
+            using var c = new ManagementObjectSearcher(cs, new ObjectQuery("SELECT Name FROM MSCluster_Cluster"));
+            string? name = c.Get().Cast<ManagementObject>().Select(o => o["Name"]?.ToString()).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            if (name is null) return;
+            host.ClusterName = name;
+            var nodes = new List<Dictionary<string, object?>>();
+            using var n = new ManagementObjectSearcher(cs, new ObjectQuery("SELECT Name,State FROM MSCluster_Node"));
+            foreach (ManagementObject o in n.Get())
+            {
+                int? st = null; try { st = Convert.ToInt32(o["State"]); } catch { }
+                nodes.Add(new Dictionary<string, object?> { ["name"] = o["Name"]?.ToString(), ["state"] = HyperVUsage.ClusterNodeState(st) });
+            }
+            host.PlatformData = new Dictionary<string, object?> { ["cluster"] = new Dictionary<string, object?> { ["name"] = name, ["nodes"] = nodes } };
+        }
+        catch { }
+    }
+
+    /// <summary>Local and mounted volumes (Win32_Volume: drive letters and mount points such as C:\ClusterStorage\Volume1\) with capacity and free bytes. Empty when unreadable.</summary>
+    private static List<(string Name, long? Capacity, long? Free)> ReadVolumes()
+    {
+        var list = new List<(string, long?, long?)>();
+        try
+        {
+            using var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT Name,Capacity,FreeSpace,DriveType FROM Win32_Volume");
+            foreach (ManagementObject o in s.Get())
+            {
+                string? name = o["Name"]?.ToString();
+                if (string.IsNullOrWhiteSpace(name) || name.StartsWith(@"\\?\", StringComparison.Ordinal)) continue;   // volumes without a mount point have no path a VM disk could use
+                long? cap = null, free = null;
+                try { cap = Convert.ToInt64(o["Capacity"]); } catch { }
+                try { free = Convert.ToInt64(o["FreeSpace"]); } catch { }
+                list.Add((name, cap is > 0 ? cap : null, free is >= 0 ? free : null));
+            }
+        }
+        catch { }
+        return list;
     }
 
     // ── Virtual machines ──────────────────────────────────────────────────────
 
-    private List<VirtVmData> CollectVMs(ManagementScope scope)
+    private List<VirtVmData> CollectVMs(ManagementScope scope, List<(string Name, long? Capacity, long? Free)> volumes)
     {
         var vms = new List<VirtVmData>();
         var vpRows = ReadVirtualProcessorLoad();
@@ -169,7 +219,7 @@ public sealed class HyperVModule : IVirtualizationModule
 
             EnrichVmResources(scope, vmGuid, data);
             EnrichVmBiosUuid(scope, vmGuid, data);
-            EnrichVmDisks(scope, vmGuid, data);
+            EnrichVmDisks(scope, vmGuid, data, volumes);
             EnrichVmSnapshots(scope, vmGuid, data);
             EnrichVmNics(scope, vmGuid, data);
             EnrichVmGuestInfo(scope, vmGuid, data);
@@ -306,7 +356,25 @@ public sealed class HyperVModule : IVirtualizationModule
         catch { }
     }
 
-    private static void EnrichVmDisks(ManagementScope scope, string vmGuid, VirtVmData data)
+    /// <summary>Capacity allocated to the guest by one VHD/VHDX: Msvm_ImageManagementService.GetVirtualHardDiskSettingData (read-only query). Null when it cannot be read.</summary>
+    private static (long? MaxBytes, int? Type, string? ParentPath) ReadVhdSetting(ManagementScope scope, string path)
+    {
+        try
+        {
+            using var svc = new ManagementClass(scope, new ManagementPath("Msvm_ImageManagementService"), null);
+            foreach (ManagementObject s in svc.GetInstances())
+            {
+                var args = s.GetMethodParameters("GetVirtualHardDiskSettingData");
+                args["Path"] = path;
+                var res = s.InvokeMethod("GetVirtualHardDiskSettingData", args, null);
+                return HyperVUsage.ParseVhdSetting(res?["SettingData"]?.ToString());
+            }
+        }
+        catch { }
+        return (null, null, null);
+    }
+
+    private static void EnrichVmDisks(ManagementScope scope, string vmGuid, VirtVmData data, List<(string Name, long? Capacity, long? Free)> volumes)
     {
         try
         {
@@ -323,11 +391,17 @@ public sealed class HyperVModule : IVirtualizationModule
                 if (string.IsNullOrEmpty(path)) continue;
 
                 string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext is not (".vhd" or ".vhdx")) continue;          // pass-through / ISO / floppy resources are not virtual disks
+                var (maxBytes, _, _) = ReadVhdSetting(scope, path);
+                var (sizeGb, usedGb, thin) = HyperVUsage.DiskSizes(maxBytes, SizeOnDisk(path));
                 data.Disks.Add(new VirtDiskData
                 {
-                    Label    = Path.GetFileName(path),
-                    DiskType = ext.TrimStart('.'),
-                    // SizeGb from VirtualQuantityUnits — bytes value needs unit check
+                    Label           = Path.GetFileName(path),
+                    DiskType        = ext.TrimStart('.'),
+                    DatastoreId     = HyperVUsage.VolumeFor(path, volumes)?.Name,
+                    SizeGb          = sizeGb,        // capacity allocated to the guest (null when it could not be read)
+                    UsedGb          = usedGb,        // real size of the file on the host
+                    ThinProvisioned = thin,
                 });
             }
         }

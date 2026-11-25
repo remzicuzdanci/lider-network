@@ -60,6 +60,86 @@ public static class HyperVUsage
         return (st, h);
     }
 
+    // ── Virtual disks, host storage, cluster ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Reads MaxInternalSize (the capacity allocated to the guest), Type (2 fixed, 3 dynamic, 4 differencing) and ParentPath out of the CIM-XML text that
+    /// Msvm_ImageManagementService.GetVirtualHardDiskSettingData returns. Anything missing or malformed is null; a broken document yields all nulls, never an exception.
+    /// </summary>
+    public static (long? MaxBytes, int? Type, string? ParentPath) ParseVhdSetting(string? cimXml)
+    {
+        if (string.IsNullOrWhiteSpace(cimXml)) return (null, null, null);
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Parse(cimXml);
+            string? Prop(string name) => doc.Descendants().Where(e => e.Name.LocalName == "PROPERTY" && (string?)e.Attribute("NAME") == name)
+                .Select(e => e.Elements().FirstOrDefault(v => v.Name.LocalName == "VALUE")?.Value).FirstOrDefault();
+            long? max = long.TryParse(Prop("MaxInternalSize"), NumberStyles.None, CultureInfo.InvariantCulture, out var m) && m > 0 ? m : null;
+            int? type = int.TryParse(Prop("Type"), NumberStyles.None, CultureInfo.InvariantCulture, out var t) ? t : null;
+            string? parent = Prop("ParentPath");
+            return (max, type, string.IsNullOrWhiteSpace(parent) ? null : parent.Trim());
+        }
+        catch { return (null, null, null); }
+    }
+
+    /// <summary>Allocated capacity (GB) and the real file size (GB) of one virtual disk. Thin = the file is smaller than the capacity (dynamic / differencing); unknown values stay null.</summary>
+    public static (double? SizeGb, double? UsedGb, bool Thin) DiskSizes(long? maxBytes, long? fileBytes)
+    {
+        double? size = maxBytes is > 0 ? Math.Round(maxBytes.Value / 1_073_741_824.0, 2) : null;
+        double? used = fileBytes is >= 0 ? Math.Round(fileBytes.Value / 1_073_741_824.0, 2) : null;
+        bool thin = maxBytes is > 0 && fileBytes is >= 0 && fileBytes < maxBytes;
+        return (size, used, thin);
+    }
+
+    /// <summary>The volume (drive letter or mount point such as a Cluster Shared Volume) that holds <paramref name="path"/>: the volume with the longest matching name. Null when none matches.</summary>
+    public static (string Name, long? Capacity, long? Free)? VolumeFor(string? path, IEnumerable<(string Name, long? Capacity, long? Free)> volumes)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        string p = path.Trim().Replace('/', '\\');
+        (string Name, long? Capacity, long? Free)? best = null;
+        foreach (var v in volumes)
+        {
+            if (string.IsNullOrWhiteSpace(v.Name)) continue;
+            string n = v.Name.Trim().Replace('/', '\\');
+            if (!n.EndsWith('\\')) n += "\\";
+            if (p.StartsWith(n, StringComparison.OrdinalIgnoreCase) && (best is null || n.Length > best.Value.Name.Length)) best = (n, v.Capacity, v.Free);
+        }
+        return best;
+    }
+
+    /// <summary>Datastore kind of a Hyper-V volume: a Cluster Shared Volume lives under ClusterStorage, everything else is a local NTFS / ReFS volume.</summary>
+    public static string VolumeKind(string? volumeName) =>
+        volumeName is not null && volumeName.Contains("\\ClusterStorage\\", StringComparison.OrdinalIgnoreCase) ? "CSV" : "local";
+
+    /// <summary>
+    /// The storage volumes that really hold VM disks, as datastores: one entry per volume that at least one disk lives on, with capacity and free space as Windows reports them
+    /// (null when unknown, never 0) and the number of distinct VMs using it.
+    /// </summary>
+    public static List<VirtDatastoreData> Datastores(IEnumerable<VirtVmData> vms, IEnumerable<(string Name, long? Capacity, long? Free)> volumes)
+    {
+        var vols = volumes.ToList();
+        var users = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var vm in vms)
+            foreach (var d in vm.Disks)
+                if (!string.IsNullOrEmpty(d.DatastoreId)) (users.TryGetValue(d.DatastoreId, out var set) ? set : users[d.DatastoreId] = new HashSet<string>()).Add(vm.VmUuid);
+        var list = new List<VirtDatastoreData>();
+        foreach (var (id, set) in users.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var v = vols.FirstOrDefault(x => string.Equals(x.Name.EndsWith('\\') ? x.Name : x.Name + "\\", id, StringComparison.OrdinalIgnoreCase));
+            list.Add(new VirtDatastoreData
+            {
+                DatastoreId = id, Name = id.TrimEnd('\\'), Type = VolumeKind(id),
+                CapacityGb = v.Capacity is > 0 ? Math.Round(v.Capacity.Value / 1_073_741_824.0, 2) : null,
+                FreeGb = v.Free is >= 0 && v.Capacity is > 0 ? Math.Round(v.Free.Value / 1_073_741_824.0, 2) : null,
+                VmCount = set.Count, Accessible = true,
+            });
+        }
+        return list;
+    }
+
+    /// <summary>Failover Cluster node state (MSCluster_Node.State): 0 up, 1 down, 2 paused, 3 joining; anything else (or unreadable) is unknown.</summary>
+    public static string ClusterNodeState(int? state) => state switch { 0 => "up", 1 => "down", 2 => "paused", 3 => "joining", _ => "unknown" };
+
     /// <summary>MHz the whole host is using, from the hypervisor's logical processor load (percent) and the host's total MHz (cores x clock).</summary>
     public static long? HostCpuMhz(double? percent, long? totalMhz) =>
         percent is null || totalMhz is not > 0 ? null : (long)Math.Round(Math.Clamp(percent.Value, 0, 100) / 100.0 * totalMhz.Value);

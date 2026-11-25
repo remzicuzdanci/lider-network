@@ -70,4 +70,59 @@ public class HyperVUsageTests
         if (h.CpuUsageMhz is { } cpu) { Assert.InRange(cpu, 0, h.CpuTotalMhz ?? long.MaxValue); }
         foreach (var vm in payload.VMs.Where(v => v.PowerState != "poweredOn")) { Assert.Null(vm.CpuUsageMhz); Assert.Null(vm.RamUsageMb); }   // a stopped VM has no usage
     }
+
+    private const string VhdXml = "<INSTANCE CLASSNAME=\"Msvm_VirtualHardDiskSettingData\"><PROPERTY NAME=\"Type\" TYPE=\"uint16\"><VALUE>3</VALUE></PROPERTY>"
+        + "<PROPERTY NAME=\"MaxInternalSize\" TYPE=\"uint64\"><VALUE>107374182400</VALUE></PROPERTY><PROPERTY NAME=\"ParentPath\" TYPE=\"string\"><VALUE>D:\\base.vhdx</VALUE></PROPERTY></INSTANCE>";
+
+    [Fact]
+    public void A_vhd_setting_document_gives_capacity_type_and_parent_and_garbage_gives_nothing()
+    {
+        var (max, type, parent) = HyperVUsage.ParseVhdSetting(VhdXml);
+        Assert.Equal(107374182400L, max); Assert.Equal(3, type); Assert.Equal("D:\\base.vhdx", parent);
+        Assert.Equal((null, null, null), HyperVUsage.ParseVhdSetting("<not xml"));
+        Assert.Equal((null, null, null), HyperVUsage.ParseVhdSetting(null));
+        Assert.Null(HyperVUsage.ParseVhdSetting(VhdXml.Replace("107374182400", "0")).MaxBytes);          // a zero capacity is not a capacity
+        Assert.Null(HyperVUsage.ParseVhdSetting(VhdXml.Replace("107374182400", "-5")).MaxBytes);
+    }
+
+    [Fact]
+    public void Disk_sizes_separate_the_allocated_capacity_from_the_real_file_and_never_invent_a_number()
+    {
+        Assert.Equal((100.0, 12.5, true), HyperVUsage.DiskSizes(107374182400L, 13421772800L));          // dynamic disk: 100 GB for the guest, 12.5 GB on the host
+        Assert.Equal((100.0, 100.0, false), HyperVUsage.DiskSizes(107374182400L, 107374182400L));       // fixed disk
+        Assert.Equal((null, 5.0, false), HyperVUsage.DiskSizes(null, 5368709120L));                      // capacity unknown: size stays null, thin is not guessed
+        Assert.Equal((100.0, null, false), HyperVUsage.DiskSizes(107374182400L, null));                  // file unreadable
+        Assert.Equal((null, null, false), HyperVUsage.DiskSizes(0, -1));
+    }
+
+    private static readonly (string, long?, long?)[] Vols =
+    {
+        ("C:\\", 500_000_000_000L, 100_000_000_000L), ("D:\\", 2_000_000_000_000L, 1_500_000_000_000L), ("C:\\ClusterStorage\\Volume1\\", 4_000_000_000_000L, 1_000_000_000_000L),
+    };
+
+    [Fact]
+    public void A_disk_belongs_to_the_volume_with_the_longest_matching_mount_point()
+    {
+        Assert.Equal("D:\\", HyperVUsage.VolumeFor("d:\\VMs\\web\\disk.vhdx", Vols)?.Name);              // not case sensitive
+        Assert.Equal("C:\\ClusterStorage\\Volume1\\", HyperVUsage.VolumeFor("C:\\ClusterStorage\\Volume1\\web\\disk.vhdx", Vols)?.Name);   // the CSV, not C:
+        Assert.Equal("C:\\", HyperVUsage.VolumeFor("C:\\ClusterStorageX\\disk.vhdx", Vols)?.Name);       // a look-alike folder name is not the mount point
+        Assert.Null(HyperVUsage.VolumeFor("E:\\disk.vhdx", Vols));
+        Assert.Null(HyperVUsage.VolumeFor("", Vols)); Assert.Null(HyperVUsage.VolumeFor(null, Vols));
+        Assert.Equal("CSV", HyperVUsage.VolumeKind("C:\\ClusterStorage\\Volume1\\")); Assert.Equal("local", HyperVUsage.VolumeKind("D:\\"));
+    }
+
+    [Fact]
+    public void Datastores_are_the_volumes_that_really_hold_vm_disks_with_the_number_of_vms_using_them()
+    {
+        VirtVmData Vm(string id, params string?[] stores) { var v = new VirtVmData { VmUuid = id, Name = id }; foreach (var s in stores) v.Disks.Add(new VirtDiskData { DatastoreId = s }); return v; }
+        var ds = HyperVUsage.Datastores(new[] { Vm("a", "D:\\", "D:\\"), Vm("b", "D:\\", "C:\\ClusterStorage\\Volume1\\"), Vm("c", (string?)null) }, Vols);
+        Assert.Equal(2, ds.Count);                                                                        // C: holds no VM disk and is not listed
+        var d = ds.Single(x => x.DatastoreId == "D:\\");
+        Assert.Equal(2, d.VmCount);                                                                       // VM a (two disks) counts once, plus VM b
+        Assert.Equal(1862.65, d.CapacityGb); Assert.Equal(1396.98, d.FreeGb); Assert.Equal("local", d.Type); Assert.Equal("D:", d.Name);
+        var c = ds.Single(x => x.Type == "CSV"); Assert.Equal(1, c.VmCount);
+        var unknown = HyperVUsage.Datastores(new[] { Vm("a", "Z:\\") }, Vols).Single();                  // a volume Windows did not list: present, capacity unknown, not 0
+        Assert.Null(unknown.CapacityGb); Assert.Null(unknown.FreeGb);
+        Assert.Equal("up", HyperVUsage.ClusterNodeState(0)); Assert.Equal("paused", HyperVUsage.ClusterNodeState(2)); Assert.Equal("unknown", HyperVUsage.ClusterNodeState(null)); Assert.Equal("unknown", HyperVUsage.ClusterNodeState(9));
+    }
 }
