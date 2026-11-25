@@ -660,6 +660,8 @@ public sealed class CollectorWorker : BackgroundService
                 Identifiers = BuildIdentifiersList(identity),
                 CollectedAt = DateTime.UtcNow,
                 Modules     = new Dictionary<string, object?> { ["event_log"] = result },
+                // the stream's own health (per log): an unreadable log shows up as partial / failed instead of "no events"
+                ModuleStatus = elModule.LastReport != null ? new Dictionary<string, ModuleReport> { ["event_log"] = elModule.LastReport } : null,
             };
 
             if (_lastOnline)

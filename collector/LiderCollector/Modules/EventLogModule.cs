@@ -18,12 +18,15 @@ namespace LiderCollector.Modules;
 /// Sensitive data masking: messages containing a sensitive keyword are replaced
 /// with [REDACTED] before transmission.
 /// </summary>
-public sealed class EventLogModule : ICollectorModule
+public sealed class EventLogModule : IReportingModule
 {
     private readonly ILogger<EventLogModule> _log;
     private readonly CollectorState _state;
 
     public string Name => "event_log";
+
+    /// <summary>How the last run went, per log (System / Application): an unreadable log is reported (partial / failed), never silently treated as "no events".</summary>
+    public ModuleReport? LastReport { get; private set; }
 
     private const int MaxEvents       = 50;
     private const int MessageMaxLen   = 500;
@@ -41,12 +44,16 @@ public sealed class EventLogModule : ICollectorModule
         {
             var cutoff = DateTime.UtcNow.AddDays(-MaxLookbackDays);
             var events = new List<EventEntry>();
+            var t = new SourceTracker();
 
             foreach (string logName in new[] { "System", "Application" })
             {
                 if (events.Count >= MaxEvents) break;
-                CollectFromLog(logName, cutoff, events);
+                t.Run(logName, () => CollectFromLog(logName, cutoff, events), required: true, _log);
             }
+
+            t.Note("events", events.Count.ToString());
+            LastReport = t.Finish();
 
             // State is NOT saved here — CollectorWorker saves it after confirmed delivery
             // (at-least-once: cursor advances on queue-or-send; server deduplicates by RecordId)
@@ -64,9 +71,9 @@ public sealed class EventLogModule : ICollectorModule
         }
     }
 
+    /// <summary>Reads one log. An inaccessible or corrupted log THROWS (the caller records it in the module report); only a single entry that vanishes while reading is skipped.</summary>
     private void CollectFromLog(string logName, DateTime cutoff, List<EventEntry> events)
     {
-        try
         {
             using var log = new EventLog(logName);
             int count          = log.Entries.Count;
@@ -109,10 +116,6 @@ public sealed class EventLogModule : ICollectorModule
 
             if (maxRecordId > cursor)
                 _state.EventLogCursors[logName] = maxRecordId;
-        }
-        catch
-        {
-            // Log may be inaccessible (permissions, corrupted) — skip silently
         }
     }
 
