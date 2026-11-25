@@ -540,7 +540,7 @@ public sealed class CollectorWorker : BackgroundService
 
             foreach (var module in _modules)
             {
-                if (!IsModuleEnabled(module.Name)) continue;
+                if (!IsModuleEnabled(module.Name)) { status[module.Name] = ModuleReport.ForDisabled(); continue; }   // say so: a switched-off module is neither missing nor failed
                 // Event log runs on its own faster schedule (RunEventLogAsync).
                 // Skip it here to avoid double-delivery during inventory.
                 if (module.Name == "event_log") continue;

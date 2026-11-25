@@ -8,6 +8,15 @@ public sealed class ModuleReport
     public const string Success = "success";
     public const string Partial = "partial";
     public const string Failed  = "failed";
+    public const string Disabled    = "disabled";      // switched off in the configuration: not run, not a fault
+    public const string Unsupported = "unsupported";   // this host cannot provide it (missing WMI class / feature): not run, not a fault
+
+    /// <summary>The report of a module that is switched off. The reason travels in <c>error</c> so the console can show it; it is never counted as a failure.</summary>
+    public static ModuleReport ForDisabled(string reason = "Yapılandırmada kapalı") => new() { Status = Disabled, Error = reason };
+
+    /// <summary>The report of a module this host cannot run.</summary>
+    public static ModuleReport ForUnsupported(string reason) => new() { Status = Unsupported, Error = reason };
+
 
     [JsonPropertyName("status")]      public string Status { get; set; } = Success;
     [JsonPropertyName("duration_ms")] public int DurationMs { get; set; }

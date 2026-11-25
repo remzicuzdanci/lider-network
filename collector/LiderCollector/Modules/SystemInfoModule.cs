@@ -42,6 +42,7 @@ public sealed class SystemInfoModule : IReportingModule
         t.Run("Enclosure",       () => CollectEnclosure(payload),      required: false, _log);
         t.Run("BaseBoard",       () => CollectBaseBoard(payload),      required: false, _log);
         t.Run("PhysicalDisks",   () => EnrichPhysicalDisks(payload),   required: false, _log);
+        t.Run("DiskReliability", () => EnrichReliability(payload),     required: false, _log);
 
         Sanity(payload, t);
         LastReport = t.Finish();
@@ -192,7 +193,7 @@ public sealed class SystemInfoModule : IReportingModule
     private static void CollectDisks(SystemPayload p)
     {
         var disks = new List<DiskInfo>();
-        foreach (var o in Query("SELECT Index,Model,Size,MediaType,SerialNumber,InterfaceType,Status,FirmwareRevision,Partitions FROM Win32_DiskDrive"))
+        foreach (var o in Query("SELECT Index,Model,Size,MediaType,SerialNumber,InterfaceType,Status,FirmwareRevision,Partitions,PNPDeviceID FROM Win32_DiskDrive"))
             disks.Add(new DiskInfo
             {
                 Index = I(o, "Index"),
@@ -204,6 +205,7 @@ public sealed class SystemInfoModule : IReportingModule
                 HealthStatus = MapWin32Status(S(o, "Status")),
                 Firmware = S(o, "FirmwareRevision"),
                 PartitionCount = I(o, "Partitions"),
+                PnpId = S(o, "PNPDeviceID"),
             });
         p.Disks = disks;
     }
@@ -279,6 +281,46 @@ public sealed class SystemInfoModule : IReportingModule
             disk.BusType = I(o, "BusType") switch { 7 => "USB", 8 => "RAID", 10 => "SAS", 11 => "SATA", 17 => "NVMe", 3 => "ATA", 1 => "SCSI", _ => disk.BusType };
             disk.HealthStatus = I(o, "HealthStatus") switch { 0 => "OK", 1 => "WARNING", 2 => "FAILING", _ => disk.HealthStatus };
         }
+    }
+
+    /// <summary>
+    /// Reliability counters (temperature, wear, power-on hours, error totals) and the drive's failure prediction. Read only; a value the drive does not provide stays null
+    /// (see <see cref="DiskReliability"/>). Disks are matched through the Storage provider's device id (= Win32_DiskDrive index) or serial.
+    /// </summary>
+    private static void EnrichReliability(SystemPayload p)
+    {
+        long? N(ManagementBaseObject o, string prop) { try { var v = o[prop]; return v is null ? null : Convert.ToInt64(v); } catch { return null; } }
+        foreach (var pd in Query("SELECT DeviceId,SerialNumber FROM MSFT_PhysicalDisk", @"root\Microsoft\Windows\Storage"))
+        {
+            string? devId = S(pd, "DeviceId");
+            var disk = p.Disks.FirstOrDefault(d => d.Index.ToString() == devId)
+                    ?? p.Disks.FirstOrDefault(d => !string.IsNullOrEmpty(d.Serial) && d.Serial.Trim('.', ' ') == (S(pd, "SerialNumber") ?? "").Trim('.', ' '));
+            if (disk == null) continue;
+            try
+            {
+                foreach (ManagementObject rc in pd.GetRelated("MSFT_StorageReliabilityCounter"))
+                {
+                    using (rc)
+                    {
+                        disk.TemperatureC = DiskReliability.Temperature(N(rc, "Temperature"));
+                        disk.WearPct = DiskReliability.Wear(N(rc, "Wear"));
+                        disk.PowerOnHours = DiskReliability.PowerOnHours(N(rc, "PowerOnHours"));
+                        disk.ReadErrors = DiskReliability.Errors(N(rc, "ReadErrorsTotal"));
+                        disk.WriteErrors = DiskReliability.Errors(N(rc, "WriteErrorsTotal"));
+                    }
+                    break;
+                }
+            }
+            catch { /* this drive offers no counters: values stay null */ }
+        }
+        var answers = new List<(string, bool)>();
+        try
+        {
+            foreach (var o in Query("SELECT InstanceName,PredictFailure FROM MSStorageDriver_FailurePredictStatus", "root\\wmi"))
+                if (S(o, "InstanceName") is { } inst) answers.Add((inst, o["PredictFailure"] is bool b && b));
+        }
+        catch { /* no failure prediction on this host */ }
+        foreach (var d in p.Disks) d.PredictFailure = DiskReliability.PredictFailure(d.PnpId, answers);
     }
 
     // ── Normalisation ──────────────────────────────────────────────────────────
@@ -402,6 +444,13 @@ public sealed class SystemInfoModule : IReportingModule
         [JsonPropertyName("health_status")] public string? HealthStatus { get; set; }
         [JsonPropertyName("firmware")] public string? Firmware { get; set; }
         [JsonPropertyName("partition_count")] public int PartitionCount { get; set; }
+        [JsonIgnore] public string? PnpId { get; set; }   // local only: used to match the failure prediction, never sent
+        [JsonPropertyName("temperature_c")] public int? TemperatureC { get; set; }
+        [JsonPropertyName("wear_pct")] public int? WearPct { get; set; }
+        [JsonPropertyName("power_on_hours")] public long? PowerOnHours { get; set; }
+        [JsonPropertyName("read_errors")] public long? ReadErrors { get; set; }
+        [JsonPropertyName("write_errors")] public long? WriteErrors { get; set; }
+        [JsonPropertyName("predict_failure")] public bool? PredictFailure { get; set; }
     }
 
     public sealed class PartitionInfo
