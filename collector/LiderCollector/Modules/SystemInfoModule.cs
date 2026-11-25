@@ -43,6 +43,7 @@ public sealed class SystemInfoModule : IReportingModule
         t.Run("BaseBoard",       () => CollectBaseBoard(payload),      required: false, _log);
         t.Run("PhysicalDisks",   () => EnrichPhysicalDisks(payload),   required: false, _log);
         t.Run("DiskReliability", () => EnrichReliability(payload),     required: false, _log);
+        t.Run("Sessions",        () => CollectSessions(payload),       required: false, _log);
 
         Sanity(payload, t);
         LastReport = t.Finish();
@@ -268,6 +269,18 @@ public sealed class SystemInfoModule : IReportingModule
         p.Volumes = vols;
     }
 
+    /// <summary>User sessions (console / Remote Desktop, active / disconnected) and the last interactive logon recorded by Windows. Read only.</summary>
+    private static void CollectSessions(SystemPayload p)
+    {
+        p.Sessions = SessionReader.Read();
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI");
+            p.LastLogonUser = SessionRules.LastLogon(k?.GetValue("LastLoggedOnSAMUser")?.ToString(), k?.GetValue("LastLoggedOnUser")?.ToString());
+        }
+        catch { /* not recorded on this machine */ }
+    }
+
     /// <summary>SSD/HDD type, bus and health from the Storage Management provider (best effort).</summary>
     private static void EnrichPhysicalDisks(SystemPayload p)
     {
@@ -395,6 +408,10 @@ public sealed class SystemInfoModule : IReportingModule
         [JsonPropertyName("processors")] public List<CpuInfo> Processors { get; set; } = new();
         [JsonPropertyName("ram_slots")] public List<RamSlot> RamSlots { get; set; } = new();
         [JsonPropertyName("disks")] public List<DiskInfo> Disks { get; set; } = new();
+        /// <summary>User sessions on the machine (console and Remote Desktop), active first. Empty when nobody is signed in or the host offers no session API.</summary>
+        [JsonPropertyName("sessions")] public List<SessionInfo> Sessions { get; set; } = new();
+        /// <summary>The last user that logged on interactively (LogonUI), even when nobody is signed in now.</summary>
+        [JsonPropertyName("last_logon_user")] public string? LastLogonUser { get; set; }
         [JsonPropertyName("partitions")] public List<PartitionInfo> Partitions { get; set; } = new();
         [JsonPropertyName("volumes")] public List<VolumeInfo> Volumes { get; set; } = new();
 
