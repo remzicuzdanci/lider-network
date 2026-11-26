@@ -8,7 +8,7 @@
       * inheritance off on the folder, only SYSTEM and Administrators (full control), owner = Administrators
       * every file and sub-folder back to inherited-only permissions, owner = Administrators
       * links (junctions / symbolic links) inside are removed - they are never followed, their targets are never touched
-      * only when the folder had been open: the "updates" sub-folder is deleted (unless an update is in progress) and enrollment.json / transport-policy.json that a
+      * only when the folder had been open: the "updates" sub-folder is deleted (unless an update is in progress) and enrollment.json / transport-policy.json / rollout.json that a
         non-trusted account owns are renamed aside (never used)
     Identities are given as SIDs, so it works on a Turkish (or any localised) Windows.
     Exit codes: 0 clean, 1 findings remain (or found in audit mode), 2 error.
@@ -88,7 +88,7 @@ function Protect-LcFolder([string]$Root) {
 
     $foreign = @()
     if ($result.WasExposed) {
-        foreach ($name in 'enrollment.json', 'transport-policy.json') {
+        foreach ($name in 'enrollment.json', 'transport-policy.json', 'rollout.json') {
             $f = Join-Path $Root $name
             if (Test-Path -LiteralPath $f) { try { if ($script:LcTrusted -notcontains (Get-LcAcl $f $false).GetOwner([Security.Principal.SecurityIdentifier]).Value) { $foreign += $f } } catch { $foreign += $f } }
         }

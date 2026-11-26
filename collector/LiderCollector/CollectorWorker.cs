@@ -116,6 +116,11 @@ public sealed class CollectorWorker : BackgroundService
         // A machine upgraded in place by the MSI may carry a transport-policy.json (see TransportPolicy): consume it first.
         ApplyUpgradeTransportPolicy();
 
+        // A rolled-out computer (rollout.json from the installation script): the service itself claims and waits for approval over its own pinned connection.
+        try { await new RolloutEnrollment(_config, _secure, _api, _log).RunAsync(stoppingToken); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { _log.LogError(ex, "Rollout enrolment failed; it is retried at the next start of the service"); }
+
         if (!TransportAllowed()) { FailLoud(_transportReason); return; }
 
         // ── Enrollment ─────────────────────────────────────────────────────────

@@ -87,14 +87,14 @@ public class DataDirectorySecurityTests : IDisposable
     [Fact]
     public void A_bootstrap_file_owned_by_someone_who_is_not_allowed_is_set_aside_when_the_folder_was_open()
     {
-        MakeExposed(); File.WriteAllText(P("enrollment.json"), "{\"server_url\":\"https://attacker\"}"); File.WriteAllText(P("transport-policy.json"), "{}");
+        MakeExposed(); File.WriteAllText(P("enrollment.json"), "{\"server_url\":\"https://attacker\"}"); File.WriteAllText(P("transport-policy.json"), "{}"); File.WriteAllText(P("rollout.json"), "{}");
         var withoutMe = new[] { DataDirectorySecurity.LocalSystem, DataDirectorySecurity.Administrators };   // the current user (owner of the files) is NOT allowed here
         var onlySystem = DataDirectorySecurity.IsExposed(_root, withoutMe);
         Assert.True(onlySystem);
         // harden with the real rule set minus the owner; keep the owner able to clean up afterwards
         var r = DataDirectorySecurity.Harden(_root, new[] { DataDirectorySecurity.LocalSystem, DataDirectorySecurity.Administrators, Users });
-        Assert.False(File.Exists(P("enrollment.json"))); Assert.False(File.Exists(P("transport-policy.json")));
-        Assert.Equal(2, r.Quarantined.Count); Assert.All(r.Quarantined, n => Assert.Contains(".quarantined-", n));
+        Assert.False(File.Exists(P("enrollment.json"))); Assert.False(File.Exists(P("transport-policy.json"))); Assert.False(File.Exists(P("rollout.json")));
+        Assert.Equal(3, r.Quarantined.Count); Assert.All(r.Quarantined, n => Assert.Contains(".quarantined-", n));
     }
 
     [Fact]

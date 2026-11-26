@@ -18,7 +18,7 @@ public static class DataDirectorySecurity
 {
     public static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     public static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
-    private static readonly string[] BootstrapFiles = { "enrollment.json", "transport-policy.json" };
+    private static readonly string[] BootstrapFiles = { "enrollment.json", "transport-policy.json", "rollout.json" };
 
     public sealed class Result
     {

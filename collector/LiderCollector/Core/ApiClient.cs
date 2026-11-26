@@ -58,6 +58,16 @@ public sealed class ApiClient : IDisposable
         return resp;
     }
 
+    // ── Rollout (no API key yet; used by RolloutEnrollment) ──────────────────────
+
+    /// <summary>One step of a rolled-out enrolment ("claim" or "poll"). Request bodies are never logged.</summary>
+    public async Task<(RolloutResponse? Response, System.Net.HttpStatusCode Status, TimeSpan? RetryAfter)> RolloutAsync(string step, object body, CancellationToken ct = default)
+    {
+        LastRetryAfter = null;
+        var (response, status) = await PostAsyncWithStatus<RolloutResponse>("rollout/" + step, body, authorized: false, ct);
+        return (response, status, LastRetryAfter);
+    }
+
     // ── Heartbeat ─────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -351,6 +361,14 @@ public sealed class ApiClient : IDisposable
         [JsonPropertyName("modules_enabled")] public List<string> ModulesEnabled { get; set; } = new();
         /// <summary>Per-module collection intervals chosen in the panel (seconds). null = the server says nothing (older server): keep what is configured; {} = no overrides.</summary>
         [JsonPropertyName("module_intervals")] public Dictionary<string, int>? ModuleIntervals { get; set; }
+    }
+
+    public sealed class RolloutResponse
+    {
+        [JsonPropertyName("status")] public string? Status { get; set; }
+        [JsonPropertyName("poll_token")] public string? PollToken { get; set; }
+        [JsonPropertyName("retry_after")] public int? RetryAfter { get; set; }
+        [JsonPropertyName("enroll_token")] public string? EnrollToken { get; set; }
     }
 
     /// <summary>Heartbeat status returned by <see cref="CheckinAsync"/>.</summary>
