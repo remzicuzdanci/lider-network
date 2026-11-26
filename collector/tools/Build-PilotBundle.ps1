@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Refuses an MSI that is unsigned, signed by another certificate than the pinned one, or whose ProductVersion is not -Version. Includes the previous signed MSI (the rollback source),
-    Pilot-Upgrade.ps1, Run-PilotUpgrade.ps1, Set-CollectorHttps.ps1, Check-SigningTrust.ps1, Protect-CollectorData.ps1, Repair-CollectorSecurity.ps1, the public LIDER root, a generated runbook, pilot-pin.json and SHA256SUMS.txt.
+    Pilot-Upgrade.ps1, Run-PilotUpgrade.ps1, Set-CollectorHttps.ps1, Check-SigningTrust.ps1, Protect-CollectorData.ps1, Repair-CollectorSecurity.ps1, Test-CollectorAfterRepair.ps1, the public LIDER root, a generated runbook, pilot-pin.json and SHA256SUMS.txt.
     The ZIP is then published through the panel with:  php artisan collector:publish-release <zip> --release-version=<v> --kind=bundle --audience=platform   (needs approval)
 
 .EXAMPLE
@@ -48,7 +48,7 @@ if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work | Out-Null
 $newName = "LiderITONECollector-$Version-signed.msi"; $prevName = "LiderITONECollector-$From-signed-template.msi"
 Copy-Item $SignedMsi (Join-Path $work $newName); Copy-Item $PreviousMsi (Join-Path $work $prevName)
-foreach ($f in 'Pilot-Upgrade.ps1', 'Run-PilotUpgrade.ps1', 'Set-CollectorHttps.ps1', 'Check-SigningTrust.ps1', 'Protect-CollectorData.ps1', 'Repair-CollectorSecurity.ps1') { Copy-Item (Join-Path $tools $f) $work }
+foreach ($f in 'Pilot-Upgrade.ps1', 'Run-PilotUpgrade.ps1', 'Set-CollectorHttps.ps1', 'Check-SigningTrust.ps1', 'Protect-CollectorData.ps1', 'Repair-CollectorSecurity.ps1', 'Test-CollectorAfterRepair.ps1') { Copy-Item (Join-Path $tools $f) $work }
 Copy-Item $(if ($RootPem) { $RootPem } else { Join-Path $tools 'pki\lider-root-ca.pem' }) (Join-Path $work 'lider-root-ca.pem')
 $rc = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (Join-Path $work 'lider-root-ca.pem')
 if (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($rc.RawData)) -replace '-', '').ToUpper() -ne $RootSha256.ToUpper()) { throw 'tools\pki\lider-root-ca.pem is not the pinned LIDER root' }

@@ -8,7 +8,7 @@
     WITHOUT -Apply it only reports (nothing is changed). With -Apply:
       1. records the identity (collector_id, server address, secure.dat hash) and the permissions as they are (report + icacls save file)
       2. stops the service (verified), keeps a copy of collector.json
-      3. sets allow_http=false (only when server_url is https), locks C:\ProgramData\LiderCollector and the upgrade backup folder
+      3. sets allow_http=false (only when server_url is https), locks C:\ProgramData\LiderCollector and the upgrade backup folders
       4. starts the service and waits for an accepted inventory in its log
       5. checks that the identity is unchanged and that no other account has access
     If the service does not start or no inventory is accepted, collector.json and the previous permissions are restored and the service is started again; the service is never left stopped.
@@ -77,7 +77,7 @@ function Restore-AclSnapshot($Snapshot) {
 function Invoke-Repair {
     $v = Get-InstalledVersionOrNull
     if (-not $v) { Warn 'no Collector installed from an MSI here'; return 2 }
-    $script:Folders = @($Data, $BackupRoot)
+    $script:Folders = @($Data, $BackupRoot, (Join-Path (Split-Path $BackupRoot -Parent) 'LiderCollectorUpgrade'))      # the last one: backups of the GPO upgrade script
     $cfg = Join-Path $Data 'collector.json'
     if (-not (Test-Path $cfg)) { Warn "no collector.json in $Data; nothing was changed."; return 2 }
     $script:Report = Join-Path $ReportDir ("repair-report-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))

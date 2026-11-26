@@ -15,7 +15,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string[]]$Path = @((Join-Path $env:ProgramData 'LiderCollector'), (Join-Path $env:ProgramData 'LiderCollector-pilot-backup')),
+    [string[]]$Path = @((Join-Path $env:ProgramData 'LiderCollector'), (Join-Path $env:ProgramData 'LiderCollector-pilot-backup'), (Join-Path $env:ProgramData 'LiderCollectorUpgrade')),
     [switch]$Apply,
     [switch]$LibraryOnly
 )

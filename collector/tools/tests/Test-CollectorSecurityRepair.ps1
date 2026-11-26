@@ -89,5 +89,15 @@ $r = Protect-LcFolder $Data
 Check 'a bootstrap file owned by an untrusted account is set aside' (-not (Test-Path (Join-Path $Data 'enrollment.json')) -and $r.Quarantined.Count -eq 1)
 $script:LcTrusted = @('S-1-5-18', 'S-1-5-32-544', $me)
 
+Write-Host '== backups of the GPO upgrade script, and owner reset'
+New-World
+$up = Join-Path $root 'LiderCollectorUpgrade'; New-Item -ItemType Directory -Force $up | Out-Null; Set-Content (Join-Path $up 'secure.dat') 'copy'; Add-Users $up
+Check 'the GPO upgrade backup folder is locked too' ((Run) -eq 0 -and @(Get-LcFindings $up).Count -eq 0)
+New-World
+$script:LcOwner = $me                     # the owner path of a real (elevated) run, with an owner a normal user may set
+$r = Protect-LcFolder $Data
+Check 'owners are set without errors and the audit is clean' (@($r.Errors).Count -eq 0 -and @(Get-LcFindings $Data).Count -eq 0)
+$script:LcOwner = ''
+
 try { Protect-LcFolder $root | Out-Null; Remove-Item $root -Recurse -Force } catch { }
 Write-Host ''; Write-Host ("{0} passed, {1} failed" -f $pass, $fail); exit $(if ($fail) { 1 } else { 0 })
