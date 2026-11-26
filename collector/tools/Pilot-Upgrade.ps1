@@ -37,6 +37,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$PilotDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $UpgradeCode = '{B6A3F291-9D4E-4C7B-8F12-3A5E6D1C0847}'
 $Service = 'LiderITONECollector'
 if (-not (Get-Variable Data -ErrorAction SilentlyContinue)) { $Data = Join-Path $env:ProgramData 'LiderCollector' }
@@ -198,6 +199,19 @@ function Protect-AfterInstall {
     } catch { Warn "could not secure the data folder: $($_.Exception.Message)" }
 }
 
+# After an API key rotation (Rotate-CollectorKey.ps1) a backup may hold the retired key. It is never put back: $null = may be restored, otherwise the reason. Fails closed.
+function Test-RestorableStore([string]$Store) {
+    $lists = @((Join-Path $Data 'retired-api-keys.txt'), (Join-Path $BackupRoot 'retired-api-keys.txt')) | Where-Object { Test-Path -LiteralPath $_ }
+    if (-not @($lists).Count) { return $null }      # no key was ever retired on this computer
+    try {
+        $lib = Join-Path $PilotDir 'CollectorKeyStore.ps1'
+        if (-not (Test-Path -LiteralPath $lib)) { return 'keys have been retired here and CollectorKeyStore.ps1 is missing, so the backup cannot be checked' }
+        . $lib
+        $h = [LiderKeyTool]::KeyHash($Store)
+        if ((Get-LcRetiredHashes $lists) -contains $h) { return 'it holds a RETIRED API key (the key was rotated after this backup was made)' }
+        return $null
+    } catch { return "keys have been retired here and the backup could not be checked ($($_.Exception.Message))" }
+}
 function Find-SavedMsi { $s = Get-ChildItem $BackupRoot -Recurse -Filter 'previous-*.msi' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1; if ($s) { return $s.FullName } else { return $null } }
 function Invoke-Rollback([string]$PrevMsi, [string]$ExpectVersion) {
     Info "ROLLBACK: reinstalling $PrevMsi"
@@ -308,7 +322,11 @@ switch ($Mode) {
                 $last = Get-ChildItem $BackupRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
                 if ($last) {
                     Stop-CollectorService $StopTimeoutSec | Out-Null
-                    foreach ($f in 'collector.json', 'secure.dat') { $b = Join-Path $last.FullName "LiderCollector\$f"; if (Test-Path $b) { Copy-FileShared $b (Join-Path $Data $f); Info "restored $f from $($last.Name)" } }
+                    foreach ($f in 'collector.json', 'secure.dat') {
+                        $b = Join-Path $last.FullName "LiderCollector\$f"; if (-not (Test-Path $b)) { continue }
+                        if ($f -eq 'secure.dat' -and ($why = Test-RestorableStore $b)) { Warn "secure.dat from $($last.Name) was NOT restored: $why"; continue }
+                        Copy-FileShared $b (Join-Path $Data $f); Info "restored $f from $($last.Name)"
+                    }
                     Start-CollectorService $StartTimeoutSec | Out-Null
                 }
             }
