@@ -58,11 +58,12 @@ public static class SessionReader
     private const int WTSSessionInfoLevel = 0;
     private const int WTSUserName = 5, WTSWinStationName = 6, WTSDomainName = 7, WTSClientName = 10;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WtsSessionInfoNative { public int SessionId; [MarshalAs(UnmanagedType.LPStr)] public string WinStationName; public int State; }
+    // The Unicode (W) entry points: the ANSI ones return one byte per character, which read as UTF-16 turned "UCI" into "䍕I" on the pilot computer.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WtsSessionInfoNative { public int SessionId; [MarshalAs(UnmanagedType.LPWStr)] public string WinStationName; public int State; }
 
-    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSEnumerateSessions(IntPtr hServer, int reserved, int version, out IntPtr ppSessionInfo, out int pCount);
-    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSQuerySessionInformation(IntPtr hServer, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool WTSEnumerateSessions(IntPtr hServer, int reserved, int version, out IntPtr ppSessionInfo, out int pCount);
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool WTSQuerySessionInformation(IntPtr hServer, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);
 
     private static string? Query(int sessionId, int infoClass)

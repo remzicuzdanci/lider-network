@@ -10,7 +10,7 @@
 
     1. refuses to run on a Collector older than 1.4.0 and checks the root file against its pinned SHA-256, that it is a CA certificate and not expired
     2. records the identity (collector_id, server_url, BIOS UUID, secure.dat hash) and checks that the server's HTTPS port answers
-    3. stops the service (verified), backs up collector.json, copies the root certificate next to it, sets server_url and custom_ca_cert_path (all other keys stay as they are)
+    3. stops the service (verified), backs up collector.json, copies the root certificate next to it, sets server_url and custom_ca_cert_path and switches allow_http off (all other keys stay as they are)
     4. starts the service and waits for the service log to show an accepted inventory over the new address
     5. if that does not happen: restores the old collector.json and restarts the service on the old address; the service is never left stopped
     Exit codes: 0 switched and working, 1 failed (old settings restored), 2 refused before changing anything.   -WhatIf shows the plan and changes nothing.
@@ -18,7 +18,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string]$ServerUrl = 'https://192.168.20.61',
-    [string]$RootPem = (Join-Path $PSScriptRoot 'lider-root-ca.pem'),
+    [string]$RootPem = '',   # default: lider-root-ca.pem next to this script (resolved below: $PSScriptRoot is empty inside param() of a [CmdletBinding()] script in Windows PowerShell 5.1 -File)
     [string]$RootSha256 = '21E94EC9750C21E2442E0818107BE870BE6C83AD1369D8DAAEACBE6D4EC733E2',
     [string]$MinVersion = '1.4.0',
     [int]$WaitMinutes = 8,
@@ -26,6 +26,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $RootPem) { $RootPem = Join-Path $scriptDir 'lider-root-ca.pem' }
 $ownLibraryOnly = $LibraryOnly   # the dot-sourced library has its own -LibraryOnly and would overwrite this variable
 . (Join-Path $PSScriptRoot 'Pilot-Upgrade.ps1') -LibraryOnly -StopTimeoutSec 90 -StartTimeoutSec 90 -HealthWaitSec 5
 
@@ -74,7 +76,7 @@ function Invoke-HttpsSwitch {
     $cfg = Join-Path $Data 'collector.json'; $caDst = Join-Path $Data 'lider-root-ca.pem'
     $idBefore = Get-Identity; $wasRunning = ((Get-SvcStatus) -eq 'Running')
     Info ("before: version {0}, service {1}, collector_id {2}, server_url {3}" -f $v, (Get-SvcStatus), $idBefore.collector_id, $idBefore.server_url)
-    if (-not (Do-It "stop the service, back up collector.json, copy the root certificate to $caDst, set server_url=$ServerUrl and custom_ca_cert_path, start the service and wait up to $WaitMinutes min for an accepted inventory")) { return 0 }
+    if (-not (Do-It "stop the service, back up collector.json, copy the root certificate to $caDst, set server_url=$ServerUrl, custom_ca_cert_path and allow_http=false, start the service and wait up to $WaitMinutes min for an accepted inventory")) { return 0 }
 
     $bk = Join-Path $Data ("collector.json.before-https-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss')); $changed = $false; $good = $false
     try {
@@ -82,7 +84,7 @@ function Invoke-HttpsSwitch {
         Copy-FileShared $cfg $bk
         if ((Get-Sha256Shared $bk) -ne (Get-Sha256Shared $cfg)) { Warn 'backup of collector.json differs from the original; nothing was changed.'; return 2 }
         Copy-FileShared $RootPem $caDst
-        Set-CollectorConfigKeys $cfg @{ server_url = $ServerUrl; custom_ca_cert_path = $caDst }; $changed = $true
+        Set-CollectorConfigKeys $cfg @{ server_url = $ServerUrl; custom_ca_cert_path = $caDst; allow_http = $false }; $changed = $true   # https never keeps the plain-HTTP permission
         $t0 = Get-Date
         if (-not (Start-CollectorService $StartTimeoutSec)) { Warn 'the service did not start with the new settings' }
         else {

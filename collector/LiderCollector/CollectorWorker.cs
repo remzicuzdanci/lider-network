@@ -133,6 +133,13 @@ public sealed class CollectorWorker : BackgroundService
 
         // The server URL may have just been supplied by the bootstrap file: re-check transport security.
         if (!TransportAllowed()) { FailLoud(_transportReason); return; }
+
+        // An https configuration never keeps the plain-HTTP permission behind (left over from a test / pilot setup): switch it off and save.
+        if (TransportPolicy.DropUnneededAllowHttp(_config))
+        {
+            _config.Save();
+            _log.LogInformation("allow_http was still set although the server address is https; it is now off.");
+        }
         ClearFault();
 
         var identity = _identity.Collect();

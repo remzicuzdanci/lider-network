@@ -12,29 +12,46 @@ string dataPath = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
     "LiderCollector");
 
-Directory.CreateDirectory(dataPath); // ensure data dir exists before first log write
+// The per-user helper (--user-agent) runs as the signed-in user: it must neither need nor use the protected data folder (it only talks to the service through a pipe).
+bool userAgent = args.Length >= 1 && args[0].Equals("--user-agent", StringComparison.OrdinalIgnoreCase);
+DataDirectorySecurity.Result? hardening = null;
+if (!userAgent)
+{
+    Directory.CreateDirectory(dataPath); // ensure data dir exists before first log write
+    // The service (SYSTEM) locks the folder down to SYSTEM + Administrators BEFORE anything in it is read or written.
+    using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+    if (args.Length == 0 && me.IsSystem) hardening = DataDirectorySecurity.Harden(dataPath, owner: DataDirectorySecurity.Administrators);
+}
 
 // ── Bootstrap logger (before DI) ─────────────────────────────────────────────
-Log.Logger = new LoggerConfiguration()
+var logConfig = new LoggerConfiguration()
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .WriteTo.File(
+    .WriteTo.Console();
+if (!userAgent)
+    logConfig = logConfig.WriteTo.File(
         Path.Combine(dataPath, "logs", "collector-.log"),
         rollingInterval: RollingInterval.Day,
         retainedFileCountLimit: 30,
-        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
-    .CreateBootstrapLogger();
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}");
+Log.Logger = logConfig.CreateBootstrapLogger();
 
 try
 {
     Log.Information("Lider IT ONE Collector v{Version} starting...", AppVersion.Current);
+    if (hardening is { } h)
+    {
+        if (h.WasExposed) Log.Warning("The data folder was open to other users and has been locked to SYSTEM and Administrators ({Items} items reset, {Links} links removed, updates folder removed: {Updates}, set aside: {Quarantined}).",
+            h.ItemsReset, h.LinksRemoved, h.UpdatesRemoved, string.Join(", ", h.Quarantined));
+        if (!h.Clean) Log.Error("Securing the data folder was incomplete: {Errors}", string.Join(" | ", h.Errors.Take(5)));
+    }
 
     // "--apply-update <plan>": the self-update worker (a COPY of this exe, started by the service). Offline; never contacts the server.
     if (args.Length >= 2 && args[0].Equals("--apply-update", StringComparison.OrdinalIgnoreCase))
     {
         Environment.ExitCode = await LiderCollector.Update.UpdateRunner.RunAsync(args[1]);
+        SecureDataAfterUpdate(dataPath);   // a rollback to an older installer re-opens the folder: close it again
         return;
     }
 
@@ -42,6 +59,7 @@ try
     if (args.Length >= 2 && args[0].Equals("--update-watchdog", StringComparison.OrdinalIgnoreCase))
     {
         Environment.ExitCode = await LiderCollector.Update.UpdateRunner.RunWatchdogAsync(args[1]);
+        SecureDataAfterUpdate(dataPath);
         return;
     }
 
@@ -130,4 +148,17 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
+}
+
+// Local helper of the top-level program: after an update / rollback run, lock the data folder again (SYSTEM only).
+static void SecureDataAfterUpdate(string dataPath)
+{
+    try
+    {
+        using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+        if (!me.IsSystem) return;
+        var r = DataDirectorySecurity.Harden(dataPath, owner: DataDirectorySecurity.Administrators);
+        if (!r.Clean) Log.Error("Securing the data folder after the update was incomplete: {Errors}", string.Join(" | ", r.Errors.Take(5)));
+    }
+    catch (Exception ex) { Log.Error(ex, "Could not secure the data folder after the update"); }
 }

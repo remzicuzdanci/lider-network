@@ -90,9 +90,8 @@ public static class ServiceInstaller
         {
             // (OI)(CI)(F) = object-inherit, container-inherit, full control
             // so new files and subdirectories created under dataPath inherit the ACE
-            string args = $"\"{directory}\" /inheritance:r " +
-                          "/grant:r \"NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\" " +
-                          "/grant:r \"BUILTIN\\Administrators:(OI)(CI)(F)\"";
+            // SIDs, not names: the account names are localised (a Turkish Windows has no "Administrators").
+            string args = $"\"{directory}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)(F) /grant:r *S-1-5-32-544:(OI)(CI)(F) /remove:g *S-1-5-32-545 *S-1-5-11 *S-1-1-0";
             var psi = new ProcessStartInfo("icacls.exe", args)
             {
                 UseShellExecute        = false,
@@ -129,7 +128,7 @@ public static class ServiceInstaller
             try
             {
                 // icacls: reset to no-inheritance, grant only SYSTEM+Administrators full control
-                string args = $"\"{filePath}\" /inheritance:r /grant:r \"NT AUTHORITY\\SYSTEM:(F)\" /grant:r \"BUILTIN\\Administrators:(F)\"";
+                string args = $"\"{filePath}\" /inheritance:r /grant:r *S-1-5-18:(F) /grant:r *S-1-5-32-544:(F)";
                 var psi = new ProcessStartInfo("icacls.exe", args)
                 {
                     UseShellExecute = false,

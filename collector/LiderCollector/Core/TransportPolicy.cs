@@ -26,6 +26,17 @@ public static class TransportPolicy
     public static bool IsHttp(string? url) =>
         !string.IsNullOrWhiteSpace(url) && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A configuration that talks https must not keep allow_http: it is only ever needed for a plain-HTTP test server. Switches it off and returns true when it changed
+    /// (the caller saves). A plain-HTTP or empty address is left exactly as it is.
+    /// </summary>
+    public static bool DropUnneededAllowHttp(CollectorConfig config)
+    {
+        if (!config.AllowHttp || string.IsNullOrWhiteSpace(config.ServerUrl) || !config.ServerUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return false;
+        config.AllowHttp = false;
+        return true;
+    }
+
     /// <summary>True when the host is a private-network address or an internal-only name (test / lab environments).</summary>
     public static bool IsPrivateHost(string? url)
     {

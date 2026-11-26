@@ -146,7 +146,7 @@ function Backup-State([bool]$ServiceStopped) {
     if (-not (Do-It "back up $Data to $dest (queue.db with its WAL/SHM/journal together, each copy verified by SHA-256)")) { return $dest }
     if (-not $ServiceStopped) { Warn 'the service is running: queue.db is copied through a shared read and may not be consistent (use the Upgrade mode, which stops the service first)' }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    icacls $BackupRoot /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+    icacls $BackupRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     $dd = Join-Path $dest 'LiderCollector'; New-Item -ItemType Directory -Force -Path $dd | Out-Null
     $lines = @("version=$(if ($cur) { $cur.Version })", "productcode=$(if ($cur) { $cur.ProductCode })", "service_at_backup=$(Get-SvcStatus)", "service_stopped_for_backup=$ServiceStopped", 'files (hashes only, no content):')
     $root = (Resolve-Path $Data).Path.TrimEnd('\')
@@ -186,6 +186,18 @@ function Verify-Collector([string]$ExpectVersion = '') {
 }
 
 # ── rollback ────────────────────────────────────────────────────────────────────────────────────
+# Locks the data and backup folders to SYSTEM + Administrators when Protect-CollectorData.ps1 travels with this bundle (installers up to 1.8.0 leave the data folder open to
+# local users, and a rollback to such a version re-opens it). Needs elevation; never fails the upgrade.
+function Protect-AfterInstall {
+    $lib = Join-Path $PSScriptRoot 'Protect-CollectorData.ps1'
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($WhatIfPreference -or -not $admin -or -not (Test-Path $lib)) { return }
+    try {
+        . $lib -LibraryOnly
+        foreach ($p in @($Data, $BackupRoot)) { $r = Protect-LcFolder $p; if (@($r.Errors).Count) { Warn "securing $p reported $(@($r.Errors).Count) error(s)" } elseif ($r.WasExposed) { Info "secured $p (SYSTEM and Administrators only)" } }
+    } catch { Warn "could not secure the data folder: $($_.Exception.Message)" }
+}
+
 function Find-SavedMsi { $s = Get-ChildItem $BackupRoot -Recurse -Filter 'previous-*.msi' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1; if ($s) { return $s.FullName } else { return $null } }
 function Invoke-Rollback([string]$PrevMsi, [string]$ExpectVersion) {
     Info "ROLLBACK: reinstalling $PrevMsi"
@@ -194,6 +206,7 @@ function Invoke-Rollback([string]$PrevMsi, [string]$ExpectVersion) {
     $cur = Installed
     if ($cur) { $rc = Uninstall-Product $cur.ProductCode; if ($rc -notin 0, 3010) { Warn "uninstall failed ($rc)"; return $false } }
     $rc = Install-Msi $PrevMsi 'rollback'; if ($rc -notin 0, 3010) { Warn "reinstalling the previous MSI failed ($rc); the saved MSI is $PrevMsi"; return $false }
+    Protect-AfterInstall
     if (-not (Start-CollectorService $StartTimeoutSec)) { Warn 'the service did not start after the rollback' }
     Start-Sleep -Seconds $HealthWaitSec
     return (Verify-Collector $ExpectVersion)
@@ -244,6 +257,7 @@ function Invoke-Upgrade {
 
         if ($WhatIfPreference) { Info 'What if: would now start the service, verify version/service/identity, and roll back automatically if anything is wrong'; return 0 }
 
+        Protect-AfterInstall
         # C) start + verify (anything wrong => automatic rollback)
         $healthy = $false
         if ($installed) {

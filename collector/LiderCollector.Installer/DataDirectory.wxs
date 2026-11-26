@@ -1,37 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Creates %ProgramData%\LiderCollector\ with restricted ACL.
+  Creates %ProgramData%\LiderCollector\ with a PROTECTED ACL: SYSTEM and Administrators only, nothing inherited from ProgramData.
 
-  ACL:
-    SYSTEM           — Full Control  (service runs as LocalSystem)
-    Administrators   — Full Control  (admin enrollment file deployment)
-    Everyone         — Denied        (no read access to config/keys for regular users)
+    D:P  protected DACL (inheritance off)
+    SY   SYSTEM          full control, inherited by files and folders below
+    BA   Administrators  full control, inherited by files and folders below
+
+  Up to 1.8.0 this used util:PermissionEx, which only ADDS entries: the folder kept the inherited ProgramData permissions, so every local user could read the files
+  (secure.dat is machine-DPAPI protected) and create new ones. MsiLockPermissionsEx (native PermissionEx with SDDL) replaces the DACL on install and upgrade; the
+  service additionally resets existing child items every start (Core/DataDirectorySecurity.cs).
 
   enrollment.json is NOT shipped in the MSI.
-  IT deploys it separately via GPO Preferences → File Copy, or SCCM,
-  into %ProgramData%\LiderCollector\ before the first service start.
+  IT deploys it separately via GPO Preferences (runs as SYSTEM) or SCCM, into %ProgramData%\LiderCollector\ before the first service start.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Fragment>
     <ComponentGroup Id="DataDirectory" Directory="DATADIR">
 
-      <!-- Create the directory and set ACL -->
       <!-- KeyPath is implicit for CreateFolder-only components in WiX v4 -->
       <Component Id="DataDirComponent" Guid="C3D4E5F6-A7B8-9012-CDEF-123456789012">
         <CreateFolder Directory="DATADIR">
-          <util:PermissionEx
-            User="SYSTEM"
-            GenericAll="yes" />
-          <util:PermissionEx
-            User="Administrators"
-            GenericAll="yes" />
-          <!-- Deny all access for regular users to protect secure.dat and collector.json -->
-          <util:PermissionEx
-            User="Everyone"
-            GenericRead="no"
-            GenericWrite="no"
-            GenericExecute="no" />
+          <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
         </CreateFolder>
       </Component>
 
