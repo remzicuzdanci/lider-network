@@ -18,6 +18,7 @@ internal sealed class TestPki : IDisposable
 
     public X509Certificate2 Root { get; }
     public X509Certificate2 Leaf { get; }
+    public X509Certificate2? Server { get; }
     public RSA LeafKey { get; }
     public string RootPemPath { get; }
     public string RootSha256 { get; }
@@ -26,13 +27,16 @@ internal sealed class TestPki : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly string _dir;
 
-    public TestPki(string dir, Crl mode = Crl.Valid, DateTimeOffset? leafNotBefore = null, DateTimeOffset? leafNotAfter = null)
+    /// <param name="tlsServer">the leaf is a TLS server certificate (DNS localhost + IP 127.0.0.1, with its private key in <see cref="Server"/>)</param>
+    /// <param name="permittedDns">adds a critical name constraint to the root that permits only this DNS tree (the real LIDER root is built like this)</param>
+    public TestPki(string dir, Crl mode = Crl.Valid, DateTimeOffset? leafNotBefore = null, DateTimeOffset? leafNotAfter = null, bool tlsServer = false, string? permittedDns = null)
     {
         _dir = dir; Directory.CreateDirectory(dir);
         using var rootKey = RSA.Create(2048);
-        var rootReq = new CertificateRequest("CN=TEST ROOT (unit tests)", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var rootReq = new CertificateRequest(tlsServer ? $"CN=TEST ROOT {Guid.NewGuid():N}" : "CN=TEST ROOT (unit tests)", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         rootReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         rootReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        if (permittedDns != null) rootReq.CertificateExtensions.Add(PermitDns(permittedDns));
         using var rootSelf = rootReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddYears(5));
         Root = new X509Certificate2(rootSelf.Export(X509ContentType.Pfx));
 
@@ -51,11 +55,13 @@ internal sealed class TestPki : IDisposable
         LeafKey = RSA.Create(2048);
         var leafReq = new CertificateRequest("CN=TEST LIDER Code Signing", LeafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         leafReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-        leafReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.3") }, false));
+        leafReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid(tlsServer ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.3") }, false));
+        if (tlsServer) { var san = new SubjectAlternativeNameBuilder(); san.AddDnsName("localhost"); san.AddIpAddress(IPAddress.Loopback); leafReq.CertificateExtensions.Add(san.Build()); }
         if (mode != Crl.NoCdp) leafReq.CertificateExtensions.Add(Cdp(url));
         byte[] serial = { 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF };
         using var leafPub = leafReq.Create(Root, leafNotBefore ?? DateTimeOffset.UtcNow.AddDays(-2), leafNotAfter ?? DateTimeOffset.UtcNow.AddYears(2), serial);
         Leaf = new X509Certificate2(leafPub.Export(X509ContentType.Cert));
+        if (tlsServer) { using var withKey = Leaf.CopyWithPrivateKey(LeafKey); Server = new X509Certificate2(withKey.Export(X509ContentType.Pfx, "t"), "t"); }
 
         RootPemPath = Path.Combine(dir, "test-root.pem");
         File.WriteAllText(RootPemPath, "-----BEGIN CERTIFICATE-----\n" + Convert.ToBase64String(Root.RawData, Base64FormattingOptions.InsertLineBreaks) + "\n-----END CERTIFICATE-----\n");
@@ -70,6 +76,16 @@ internal sealed class TestPki : IDisposable
             _crl = b.Build(Root, new BigInteger(1), next, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1, thisUpdate);
             _ = Task.Run(Serve);
         }
+    }
+
+    private static X509Extension PermitDns(string tree)
+    {
+        var w = new AsnWriter(AsnEncodingRules.DER);
+        using (w.PushSequence())
+        using (w.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+        using (w.PushSequence())
+            w.WriteCharacterString(UniversalTagNumber.IA5String, tree, new Asn1Tag(TagClass.ContextSpecific, 2));
+        return new X509Extension(new Oid("2.5.29.30"), w.Encode(), true);
     }
 
     private static X509Extension Cdp(string url)

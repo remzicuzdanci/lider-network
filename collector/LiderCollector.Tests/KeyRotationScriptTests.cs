@@ -12,7 +12,8 @@ namespace LiderCollector.Tests;
 
 /// <summary>
 /// The API key rotation tool (tools\Rotate-CollectorKey.ps1 + CollectorKeyStore.ps1) against the REAL SecureStorage of the Collector and a real TLS listener:
-/// the store it writes must be readable by the Collector, the probe must only send the key over TLS that chains to the pinned root, and no key may show up in any output.
+/// the store it writes must be readable by the Collector, it must trust a server certificate exactly when the Collector does (pinned root only, revocation list
+/// checked, name matches), never send the key otherwise, and no key may show up in any output.
 /// </summary>
 public class KeyRotationScriptTests : IDisposable
 {
@@ -40,6 +41,9 @@ public class KeyRotationScriptTests : IDisposable
     private static string Q(string s) => "'" + s.Replace("'", "''") + "'";
     private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
     private static string NewKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+    private static string Library => $". {Q(Path.Combine(Tools, "CollectorKeyStore.ps1"))}\r\n";
+    private static string Probe(string name, string store, string url, string root) => $"\"{name}=$([LiderKeyTool]::Probe({Q(store)}, {Q(url)}, {Q(root)}))\"\r\n";
+    private static string Line(string output, string name) => output.Split('\n').Single(l => l.StartsWith(name + "=", StringComparison.Ordinal)).Trim();
 
     private (int Code, string Output) Ps(string body)
     {
@@ -58,6 +62,15 @@ public class KeyRotationScriptTests : IDisposable
         finally { File.Delete(file); }
     }
 
+    /// <summary>Does the Collector's own HTTP stack (the code of the service) talk to this server?</summary>
+    private static async Task<bool> CollectorConnects(string url, X509Certificate2 root)
+    {
+        using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = ApiClient.BuildCustomCaValidator(root), CheckCertificateRevocationList = true, UseProxy = false };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(40) };
+        try { using var r = await http.GetAsync(url + "/api/v1/collector/update/manifest"); return true; }
+        catch (HttpRequestException) { return false; }
+    }
+
     [Fact]
     public void The_store_written_by_the_tool_is_read_by_the_Collector_with_every_other_entry_unchanged()
     {
@@ -65,7 +78,7 @@ public class KeyRotationScriptTests : IDisposable
         var store = new SecureStorage(src);
         store.Set("api_key", old);
         store.Set("vmware_password", "Şifre-Ğü \"\\ <>&'");
-        var (code, output) = Ps($". {Q(Path.Combine(Tools, "CollectorKeyStore.ps1"))}\r\n\"old=$([LiderKeyTool]::KeyHash({Q(src)}))\"\r\n\"new=$([LiderKeyTool]::CreateRotated({Q(src)}, {Q(dst)}))\"\r\n\"names=$([LiderKeyTool]::EntryNames({Q(dst)}) -join ',')\"");
+        var (code, output) = Ps(Library + $"\"old=$([LiderKeyTool]::KeyHash({Q(src)}))\"\r\n\"new=$([LiderKeyTool]::CreateRotated({Q(src)}, {Q(dst)}))\"\r\n\"names=$([LiderKeyTool]::EntryNames({Q(dst)}) -join ',')\"");
         Assert.True(code == 0, output);
 
         var rotated = new SecureStorage(dst);
@@ -86,62 +99,111 @@ public class KeyRotationScriptTests : IDisposable
     {
         string bad = Path.Combine(_dir, "secure.dat");
         File.WriteAllText(bad, "not-a-store-CONTENT-MARKER");
-        var (_, output) = Ps($". {Q(Path.Combine(Tools, "CollectorKeyStore.ps1"))}\r\ntry {{ [LiderKeyTool]::KeyHash({Q(bad)}) }} catch {{ \"error: $($_.Exception.Message)\" }}");
+        var (_, output) = Ps(Library + $"try {{ [LiderKeyTool]::KeyHash({Q(bad)}) }} catch {{ \"error: $($_.Exception.Message)\" }}");
         Assert.Contains("the key store could not be read", output);
         Assert.DoesNotContain("CONTENT-MARKER", output);
     }
 
     [Fact]
-    public void The_probe_sends_the_key_only_over_tls_that_chains_to_the_pinned_root()
+    public async Task The_probe_accepts_a_server_like_the_real_one_and_sends_the_key_only_then()
     {
-        using var pki = new Pki();
-        using var other = new Pki();
-        using var server = new FakeServer(pki.Server);
+        // like the LIDER PKI: the root permits only a DNS tree by name constraint, the server certificate also names its IP address and has a revocation list
+        using var pki = new TestPki(Path.Combine(_dir, "pki"), tlsServer: true, permittedDns: "localhost");
+        using var other = new TestPki(Path.Combine(_dir, "other"), tlsServer: true);
+        using var server = new FakeServer(pki.Server!);
         string key = NewKey(), store = Path.Combine(_dir, "secure.dat"), wrong = Path.Combine(_dir, "wrong.dat");
         new SecureStorage(store).Set("api_key", key);
         new SecureStorage(wrong).Set("api_key", NewKey());
         server.AcceptedHash = Sha(key);
-        string root = Path.Combine(_dir, "root.pem"), foreign = Path.Combine(_dir, "foreign.pem");
-        File.WriteAllText(root, pki.RootPem); File.WriteAllText(foreign, other.RootPem);
-        string lib = $". {Q(Path.Combine(Tools, "CollectorKeyStore.ps1"))}\r\n";
-        string Probe(string name, string s, string url, string ca) => $"\"{name}=$([LiderKeyTool]::Probe({Q(s)}, {Q(url)}, {Q(ca)}))\"\r\n";
-        string good = $"https://localhost:{server.Port}";
+        string byName = $"https://localhost:{server.Port}", byIp = $"https://127.0.0.1:{server.Port}", otherName = $"https://127.0.0.2:{server.Port}";
 
-        var (code, output) = Ps(lib + Probe("right", store, good, root) + Probe("wrong", wrong, good, root));
+        Assert.True(await CollectorConnects(byName, pki.Root), "the Collector itself must accept the test server");
+        Assert.True(await CollectorConnects(byIp, pki.Root));
+        server.Requests.Clear();
+        var (code, output) = Ps(Library + Probe("name", store, byName, pki.RootPemPath) + Probe("ip", store, byIp, pki.RootPemPath) + Probe("wrongkey", wrong, byIp, pki.RootPemPath));
         Assert.True(code == 0, output);
-        Assert.Contains("right=accepted", output);
-        Assert.Contains("wrong=rejected", output);
-        Assert.Equal(2, server.Requests.Count);
+        Assert.Equal("name=accepted", Line(output, "name"));
+        Assert.Equal("ip=accepted", Line(output, "ip"));
+        Assert.Equal("wrongkey=rejected", Line(output, "wrongkey"));
+        Assert.Equal(3, server.Requests.Count);
         Assert.All(server.Requests, r => Assert.StartsWith("GET /api/v1/collector/update/manifest HTTP/1.1", r));
 
-        // nothing may be sent when the certificate is not from the pinned root, the name differs, or the address is not https
+        // nothing may be sent when the certificate is not from the pinned root, names another server, or the address is not https
+        Assert.False(await CollectorConnects(byName, other.Root));
+        Assert.False(await CollectorConnects(otherName, pki.Root));
         server.Requests.Clear();
-        (code, output) = Ps(lib + Probe("foreign", store, good, foreign) + Probe("name", store, $"https://127.0.0.1:{server.Port}", root)
-            + Probe("http", store, $"http://localhost:{server.Port}", root) + Probe("closed", store, "https://localhost:1", root));
+        (code, output) = Ps(Library + Probe("foreign", store, byName, other.RootPemPath) + Probe("mismatch", store, otherName, pki.RootPemPath)
+            + Probe("http", store, $"http://localhost:{server.Port}", pki.RootPemPath) + Probe("closed", store, "https://localhost:1", pki.RootPemPath));
         Assert.True(code == 0, output);
-        foreach (var n in new[] { "foreign", "name", "http", "closed" }) Assert.Contains(n + "=error:", output);
+        foreach (var n in new[] { "foreign", "mismatch", "http", "closed" }) Assert.StartsWith(n + "=error:", Line(output, n));
+        Assert.Contains("does not end at the pinned root", Line(output, "foreign"));         // the reason is told, with the presented certificate
+        Assert.Contains(pki.Server!.Thumbprint, Line(output, "foreign"));
+        Assert.Contains("not for this server name", Line(output, "mismatch"));
         Assert.Empty(server.Requests);
 
         server.Status = 302;
-        (code, output) = Ps(lib + Probe("redirect", store, good, root));
-        Assert.Contains("redirect=error: HTTP 302", output);
+        (_, output) = Ps(Library + Probe("redirect", store, byName, pki.RootPemPath));
+        Assert.Equal("redirect=error: HTTP 302", Line(output, "redirect"));
         Assert.Single(server.Requests);                                   // not followed
         server.Status = 500;
-        (_, output) = Ps(lib + Probe("broken", store, good, root));
-        Assert.Contains("broken=error: HTTP 500", output);
+        (_, output) = Ps(Library + Probe("broken", store, byName, pki.RootPemPath));
+        Assert.Equal("broken=error: HTTP 500", Line(output, "broken"));
         Assert.DoesNotContain(key, output);
+    }
+
+    [Theory]
+    [InlineData(nameof(TestPki.Crl.Revoked), "Revoked")]
+    [InlineData(nameof(TestPki.Crl.Unreachable), "RevocationStatusUnknown")]
+    [InlineData(nameof(TestPki.Crl.Expired), "RevocationStatusUnknown")]
+    public async Task A_revocation_problem_stops_the_probe_exactly_as_it_stops_the_Collector(string mode, string reason)
+    {
+        using var pki = new TestPki(Path.Combine(_dir, "pki"), Enum.Parse<TestPki.Crl>(mode), tlsServer: true);
+        using var server = new FakeServer(pki.Server!);
+        string key = NewKey(), store = Path.Combine(_dir, "secure.dat");
+        new SecureStorage(store).Set("api_key", key);
+        server.AcceptedHash = Sha(key);
+        string url = $"https://localhost:{server.Port}";
+
+        bool collector = await CollectorConnects(url, pki.Root);
+        server.Requests.Clear();
+        var (code, output) = Ps(Library + Probe("p", store, url, pki.RootPemPath));
+        Assert.True(code == 0, output);
+        Assert.False(collector);
+        Assert.StartsWith("p=error:", Line(output, "p"));
+        Assert.Contains(reason, Line(output, "p"));
+        Assert.Empty(server.Requests);
+        Assert.DoesNotContain(key, output);
+    }
+
+    [Fact]
+    public void Diagnose_only_shakes_hands_and_names_the_reason()
+    {
+        using var pki = new TestPki(Path.Combine(_dir, "pki"), tlsServer: true);
+        using var other = new TestPki(Path.Combine(_dir, "other"), tlsServer: true);
+        using var server = new FakeServer(pki.Server!);
+        string url = $"https://localhost:{server.Port}";
+        var (code, output) = Ps(Library + $"[LiderKeyTool]::Diagnose({Q(url)}, {Q(pki.RootPemPath)})\r\n'-----'\r\n[LiderKeyTool]::Diagnose({Q(url)}, {Q(other.RootPemPath)})\r\n'-----'\r\n[LiderKeyTool]::Diagnose('https://localhost:1', {Q(pki.RootPemPath)})");
+        Assert.True(code == 0, output);
+        var parts = output.Split("-----");
+        Assert.Contains("presented certificate: subject 'CN=TEST LIDER Code Signing', issuer 'CN=TEST ROOT", parts[0]);
+        Assert.Contains("pinned root, without revocation check: PASS", parts[0]);
+        Assert.Contains("pinned root WITH revocation check (the Collector's rule): PASS", parts[0]);
+        Assert.Contains("pinned root WITH revocation check (the Collector's rule): FAIL", parts[1]);
+        Assert.Contains("does not end at the pinned root", parts[1]);
+        Assert.Contains("connection failed", parts[2]);
+        Assert.Empty(server.Requests);                                    // not a single byte of a request
     }
 
     [Fact]
     public void A_whole_rotation_against_a_server_that_only_knows_hashes()
     {
-        using var pki = new Pki();
-        using var server = new FakeServer(pki.Server);
+        using var pki = new TestPki(Path.Combine(_dir, "pki"), tlsServer: true, permittedDns: "localhost");
+        using var server = new FakeServer(pki.Server!);
         string data = Path.Combine(_dir, "LiderCollector"), backup = Path.Combine(_dir, "LiderCollector-pilot-backup"), reports = Path.Combine(_dir, "report");
         Directory.CreateDirectory(Path.Combine(data, "logs")); Directory.CreateDirectory(backup); Directory.CreateDirectory(reports);
-        string root = Path.Combine(data, "lider-root-ca.pem"); File.WriteAllText(root, pki.RootPem);
+        string root = Path.Combine(data, "lider-root-ca.pem"); File.Copy(pki.RootPemPath, root);
         string old = NewKey(); new SecureStorage(Path.Combine(data, "secure.dat")).Set("api_key", old);
-        File.WriteAllText(Path.Combine(data, "collector.json"), JsonSerializer.Serialize(new { server_url = $"https://localhost:{server.Port}", collector_id = 14, custom_ca_cert_path = root }));
+        File.WriteAllText(Path.Combine(data, "collector.json"), JsonSerializer.Serialize(new { server_url = $"https://127.0.0.1:{server.Port}", collector_id = 14, custom_ca_cert_path = root }));
         server.AcceptedHash = Sha(old);
 
         string Harness(string phase) => $@"
@@ -163,7 +225,11 @@ $r = @(Invoke-Rotation '{phase}'); exit [int]$r[-1]
         var all = new StringBuilder();
         (int, string) Run(string phase) { var r = Ps(Harness(phase)); all.AppendLine(r.Output); return r; }
 
-        var (code, output) = Run("Prepare");
+        var (code, output) = Run("Status");
+        Assert.True(code == 0 && output.Contains("server answer to the current key: accepted"), output);
+        (code, output) = Run("Diagnose");
+        Assert.True(code == 0 && output.Contains("the Collector's rule): PASS") && output.Contains("root file: the pinned LIDER root"), output);
+        (code, output) = Run("Prepare");
         Assert.True(code == 0, output);
         var request = JsonDocument.Parse(File.ReadAllText(Path.Combine(reports, "rotation-request.json"))).RootElement;
         Assert.Equal(Sha(old), request.GetProperty("expected_current_hash").GetString());
@@ -187,35 +253,6 @@ $r = @(Invoke-Rotation '{phase}'); exit [int]$r[-1]
         all.AppendLine(File.ReadAllText(Path.Combine(data, "retired-api-keys.txt")));
         Assert.DoesNotContain(old, all.ToString());
         Assert.DoesNotContain(fresh, all.ToString());
-    }
-
-    /// <summary>A throw-away root CA and a server certificate for "localhost" only.</summary>
-    private sealed class Pki : IDisposable
-    {
-        public X509Certificate2 Server { get; }
-        public string RootPem { get; }
-        public string RootSha256 { get; }
-
-        public Pki()
-        {
-            using var rootKey = RSA.Create(2048);
-            var rr = new CertificateRequest($"CN=Test Root {Guid.NewGuid():N}", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            rr.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            rr.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-            using var root = rr.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
-            using var key = RSA.Create(2048);
-            var lr = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            var san = new SubjectAlternativeNameBuilder(); san.AddDnsName("localhost");
-            lr.CertificateExtensions.Add(san.Build());
-            lr.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
-            using var leaf = lr.Create(root, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(12));
-            using var withKey = leaf.CopyWithPrivateKey(key);
-            Server = new X509Certificate2(withKey.Export(X509ContentType.Pfx, "t"), "t");
-            RootPem = root.ExportCertificatePem();
-            RootSha256 = Convert.ToHexString(SHA256.HashData(root.RawData));
-        }
-
-        public void Dispose() => Server.Dispose();
     }
 
     /// <summary>Answers like the server: 204 when SHA-256 of the bearer key equals the accepted hash, else 401.</summary>

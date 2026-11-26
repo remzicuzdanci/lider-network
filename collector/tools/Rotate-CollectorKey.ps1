@@ -7,6 +7,7 @@
     Run elevated on that computer after the security repair, from the folder holding this script, CollectorKeyStore.ps1, Pilot-Upgrade.ps1, Set-CollectorHttps.ps1 and Protect-CollectorData.ps1.
     Phases (-Phase):
       Status   read only: stage, key hash, whether the server accepts the current key.
+      Diagnose read only, no key is used and nothing is sent: which certificate the server presents to this process and why it is or is not trusted.
       Prepare  checks (folders locked, collector id, computer name, https, the server accepts the current key), STOPS the service, keeps a copy of secure.dat, writes secure.dat.new
                with a new key and writes rotation-request.json (hashes only) for the server script. The service stays stopped until Commit or Abort.
       Commit   (after the server script applied the request) proves "new key accepted" AND "old key rejected", only then swaps secure.dat, records the old key as retired and starts the service.
@@ -19,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Status', 'Prepare', 'Commit', 'Verify', 'Abort', 'Purge')][string]$Phase = 'Status',
+    [ValidateSet('Status', 'Diagnose', 'Prepare', 'Commit', 'Verify', 'Abort', 'Purge')][string]$Phase = 'Status',
     [int]$ExpectedCollectorId = 14,
     [string]$ExpectedHostName = 'ITMANAGAMENT',
     [switch]$RecoverLostKey,
@@ -115,8 +116,26 @@ function Invoke-Status {
     Say "collector_id $($c.Id), server $($c.Url), service $(Get-SvcStatus), rotation stage $(Get-Stage $s)"
     Say "current key hash: $(Get-HashOrNull $live)"
     Say "store entries (names only): $(([LiderKeyTool]::EntryNames($live)) -join ', ')"
-    Say "server answer to the current key: $(Get-KeyProbe $live)"
+    $answer = Get-KeyProbe $live
+    Say "server answer to the current key: $answer"
     Say "copies of the key store on this computer: $(@(Get-StoreCopies).Count)"
+    if ($answer -like 'error:*') { Say 'the key could not be checked: run -Phase Diagnose and send the report; do not continue with Prepare' }
+    return 0
+}
+
+# a TLS handshake only: nothing is sent to the server, no key store is opened, nothing is changed
+function Invoke-Diagnose {
+    $c = Get-Config
+    Say "Windows $([Environment]::OSVersion.Version), server $($c.Url), root file $($c.Root)"
+    $why = Test-RootFile $c.Root $rotRootPin
+    Say $(if ($why) { "root file: $why" } else { 'root file: the pinned LIDER root' })
+    foreach ($line in [LiderKeyTool]::Diagnose($c.Url, $c.Root)) { Say $line }
+    foreach ($store in 'LocalMachine\Root', 'CurrentUser\Root', 'LocalMachine\Disallowed') {
+        $found = @(Get-ChildItem "Cert:\$store" -ErrorAction SilentlyContinue | Where-Object { $_.Subject -match 'LIDER IT ONE|ESET' })
+        Say "store $store (LIDER / ESET entries): $(if ($found.Count) { ($found | ForEach-Object { "$($_.Subject) [$($_.Thumbprint)]" }) -join ' | ' } else { 'none' })"
+    }
+    $eset = @(Get-Service -Name 'ekrn', 'efwd' -ErrorAction SilentlyContinue)
+    Say "ESET services: $(if ($eset.Count) { ($eset | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ', ' } else { 'none' })"
     return 0
 }
 
@@ -307,7 +326,7 @@ function Invoke-Rotation([string]$Name) {
     $script:Report = Join-Path $ReportDir ("rotation-report-{0}-{1}.txt" -f $Name.ToLower(), (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Say "phase $Name on $(Get-HostName), $(Get-Date -Format 's')"
     switch ($Name) {
-        'Status' { Invoke-Status } 'Prepare' { Invoke-Prepare } 'Commit' { Invoke-Commit }
+        'Status' { Invoke-Status } 'Diagnose' { Invoke-Diagnose } 'Prepare' { Invoke-Prepare } 'Commit' { Invoke-Commit }
         'Verify' { Invoke-Verify } 'Abort' { Invoke-Abort } 'Purge' { Invoke-Purge }
     }
 }
