@@ -10316,6 +10316,656 @@ end</code></pre>
     `,
   },
 
+  // ─── YENİ MAKALELER (Kasım 2026) ─────────────────────────────────────────
+
+  {
+    slug: "fortigate-sdwan-coklu-wan-yuk-dengeleme-kurulumu",
+    title: "FortiGate SD-WAN ile Çoklu WAN Hattı Yönetimi: Yük Dengeleme ve Failover Yapılandırması",
+    excerpt:
+      "Birden fazla ISP hattını FortiGate SD-WAN ile yönetin: performance SLA, link health monitoring, uygulama bazlı yönlendirme ve otomatik failover yapılandırmasını adım adım anlatıyoruz. Kesintisiz internet bağlantısı için kurumsal rehber.",
+    category: "fortigate-ngfw",
+    categoryColor: "#EE3124",
+    tags: ["FortiGate", "SD-WAN", "WAN", "Yük Dengeleme", "Failover", "Fortinet", "FortiOS", "Ağ Yönetimi"],
+    publishedAt: "2026-11-25",
+    readTime: 10,
+    featured: false,
+    content: `
+<h2>SD-WAN Nedir ve Neden Önemlidir?</h2>
+<p>Kurumsal ağlarda birden fazla ISP hattı kullanmak hem bant genişliği artırmak hem de kesintisiz erişim sağlamak için yaygın bir yöntemdir. Ancak geleneksel statik routing ile çoklu WAN yönetimi manuel, hataya açık ve esnek değildir. FortiGate'in <strong>SD-WAN (Software-Defined WAN)</strong> özelliği bu sorunu kökten çözer: hat sağlığını gerçek zamanlı izler, uygulama trafiğini en iyi hatta yönlendirir ve arıza durumunda otomatik olarak geçiş yapar.</p>
+
+<h2>SD-WAN Temel Kavramlar</h2>
+<ul>
+  <li><strong>SD-WAN Member (Üye):</strong> SD-WAN'a dahil edilen her WAN arayüzü (ISP1, ISP2, 4G modem, vb.)</li>
+  <li><strong>Performance SLA:</strong> Her hattın gecikme, jitter ve paket kaybını ölçen sağlık monitörü</li>
+  <li><strong>SD-WAN Rule:</strong> Hangi trafiğin hangi hatta gideceğini belirleyen kural; uygulama, kaynak IP veya hedef bazlı olabilir</li>
+  <li><strong>Load Balancing Algorithm:</strong> Trafik dağılım yöntemi — Round Robin, Weighted, Source-IP Hash, Spillover vb.</li>
+  <li><strong>Zone:</strong> SD-WAN üyelerini mantıksal gruplara ayırma; policy yazımını kolaylaştırır</li>
+</ul>
+
+<h2>Adım Adım SD-WAN Yapılandırması</h2>
+
+<h3>1. SD-WAN Interface Oluşturma</h3>
+<p>GUI üzerinden: <strong>Network → SD-WAN → SD-WAN Zones</strong></p>
+<p>Varsayılan <code>virtual-wan-link</code> zone kullanılabilir veya yeni zone oluşturulabilir. Her WAN arayüzünü (wan1, wan2) bu zone'a ekleyin:</p>
+<ul>
+  <li>Interface: wan1 (ISP1 — fiber)</li>
+  <li>Interface: wan2 (ISP2 — ADSL / 4G yedek)</li>
+  <li>Gateway: Her arayüz için ISP'nin gateway IP'si</li>
+  <li>Cost (opsiyonel): wan1 = 0, wan2 = 10 (wan2'yi yedek olarak önceliklendirmek için)</li>
+</ul>
+
+<h3>2. Performance SLA Tanımlama</h3>
+<p><strong>Network → SD-WAN → Performance SLAs → Create New</strong></p>
+<pre><code>Name: Internet-SLA
+Link Health Monitor: Ping
+Server: 8.8.8.8 (veya ISP DNS)
+Probe Interval: 500ms
+Probe Timeout: 500ms
+Members: wan1, wan2
+
+SLA Thresholds:
+  Latency: 150ms
+  Jitter: 50ms
+  Packet Loss: 5%</code></pre>
+<p>FortiGate bu SLA eşiklerini aşan hattı otomatik olarak "down" kabul eder ve trafiği sağlıklı hatta yönlendirir.</p>
+
+<h3>3. SD-WAN Kuralları (Rules)</h3>
+<p><strong>Network → SD-WAN → SD-WAN Rules → Create New</strong></p>
+<p><strong>Kural 1 — VoIP trafiğini düşük gecikmeli hatta yönlendir:</strong></p>
+<ul>
+  <li>Name: VoIP-Priority</li>
+  <li>Source: LAN subnet</li>
+  <li>Application: SIP, RTP, Microsoft Teams, Zoom</li>
+  <li>Strategy: Best Quality (Latency metriği)</li>
+  <li>Members: wan1 (önce), wan2 (yedek)</li>
+</ul>
+<p><strong>Kural 2 — Yedekleme trafiğini ikincil hatta gönder:</strong></p>
+<ul>
+  <li>Name: Backup-Traffic</li>
+  <li>Source: Backup sunucu IP'si</li>
+  <li>Strategy: Manual (wan2)</li>
+</ul>
+<p><strong>Kural 3 — Genel internet trafiği için yük dengeleme:</strong></p>
+<ul>
+  <li>Name: General-Internet</li>
+  <li>Source: LAN subnet</li>
+  <li>Destination: 0.0.0.0/0</li>
+  <li>Strategy: Lowest Cost (SLA)</li>
+  <li>Members: wan1, wan2</li>
+</ul>
+
+<h3>4. Firewall Policy Güncelleme</h3>
+<p>SD-WAN zone'u kaynak arayüz olarak içeren policy, her iki WAN hattını otomatik kapsar. Outgoing interface olarak <code>virtual-wan-link</code> (veya tanımladığınız zone) seçilmelidir. NAT etkinleştirilmelidir.</p>
+
+<h3>5. Statik Route Kontrolü</h3>
+<p>SD-WAN aktifken ayrı statik default route tanımlamayın — SD-WAN kendi route'unu yönetir. Mevcut default route'ları kaldırın veya yüksek administrative distance değeri verin.</p>
+
+<h2>Yük Dengeleme Algoritmalar</h2>
+<table>
+  <thead><tr><th>Algoritma</th><th>Açıklama</th><th>Kullanım Senaryosu</th></tr></thead>
+  <tbody>
+    <tr><td>Round Robin</td><td>Oturumlar sırayla dağıtılır</td><td>Benzer kapasiteli hatlar</td></tr>
+    <tr><td>Weighted</td><td>Kapasite oranına göre dağıtım (wan1=70, wan2=30)</td><td>Farklı bant genişlikli hatlar</td></tr>
+    <tr><td>Source IP</td><td>Aynı kaynak IP hep aynı hatta</td><td>Oturum bütünlüğü gerektiren uygulamalar</td></tr>
+    <tr><td>Spillover</td><td>Birincil hat dolarsa ikincile taşar</td><td>Ana hat büyük, yedek küçük</td></tr>
+    <tr><td>Lowest Cost (SLA)</td><td>SLA metriği en iyi hattı seçer</td><td>Kalite odaklı seçim</td></tr>
+    <tr><td>Best Quality</td><td>Gecikme/jitter/paket kaybına göre anlık seçim</td><td>Gerçek zamanlı uygulamalar</td></tr>
+  </tbody>
+</table>
+
+<h2>Failover Test ve Doğrulama</h2>
+<p>Yapılandırma tamamlandıktan sonra failover'ı test edin:</p>
+<ol>
+  <li><code>diagnose sys sdwan health-check</code> — SLA durumunu kontrol et</li>
+  <li><code>diagnose sys sdwan service</code> — Aktif SD-WAN kurallarını listele</li>
+  <li>wan1 arayüzünü fiziksel olarak veya yazılımdan disable edin</li>
+  <li>Trafiğin wan2'ye geçtiğini <code>diagnose sys sdwan intf-sla-log wan2</code> ile doğrulayın</li>
+  <li>FortiView → Sessions üzerinden hangi oturumların hangi hatta gittiğini izleyin</li>
+</ol>
+
+<h2>Sık Yapılan Hatalar</h2>
+<ul>
+  <li><strong>SLA server olarak ISP DNS kullanmak:</strong> ISP DNS'i düşerse hattı down sayar; bağımsız bir sunucu (8.8.8.8, 1.1.1.1) kullanın</li>
+  <li><strong>SD-WAN ile çakışan statik default route:</strong> Administrative distance değerini SD-WAN'ın üstüne çıkarın (örn. 254)</li>
+  <li><strong>Zone yerine arayüz bazlı policy:</strong> Policy'de zone kullanmak hem temiz hem de yeni WAN eklemeyi kolaylaştırır</li>
+  <li><strong>Probe interval çok uzun:</strong> 500ms altında tutun; 5 saniyelik varsayılan çok yavaş failover sağlar</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>FortiGate SD-WAN, çoklu WAN hattı yönetimini tek bir merkezi yapıdan yönetmeyi sağlar. Doğru SLA tanımı, uygulama bazlı yönlendirme kuralları ve failover testleriyle kesintisiz internet altyapısı kurabilirsiniz. Lider Network, FortiGate SD-WAN tasarımı, yapılandırması ve optimizasyonunda profesyonel destek sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "fortios-76-yenilikleri-kurumsal-guncelleme-rehberi",
+    title: "FortiOS 7.6 Yenilikleri: Kurumsal Güvenlik Ekiplerinin Bilmesi Gereken Her Şey",
+    excerpt:
+      "FortiOS 7.6, AI destekli tehdit tespiti, gelişmiş SD-WAN esnekliği ve sıfır güven erişim iyileştirmeleriyle önemli bir güncelleme sunuyor. 7.4'ten 7.6'ya geçmeden önce bilmeniz gereken tüm değişiklikler, kaldırılan özellikler ve kurumsal geçiş planı.",
+    category: "fortigate-ngfw",
+    categoryColor: "#EE3124",
+    tags: ["FortiOS 7.6", "FortiGate", "Güncelleme", "Yenilikler", "Fortinet", "NGFW", "SD-WAN", "ZTNA"],
+    publishedAt: "2026-11-26",
+    readTime: 9,
+    featured: false,
+    content: `
+<h2>FortiOS 7.6'ya Genel Bakış</h2>
+<p>Fortinet, FortiOS 7.6 ile özellikle AI/ML tabanlı tehdit tespiti, operasyonel basitlik ve bulut entegrasyonuna yatırım yapmıştır. Bu sürüm, 7.4 dalındaki kararlılık üzerine inşa edilmiş olup uzun vadeli destek (LTR) adayı olarak değerlendirilen kapsamlı bir güncellemedir.</p>
+
+<h2>Güvenlik Alanındaki Önemli Yenilikler</h2>
+
+<h3>AI/ML Destekli IPS ve AntiVirus</h3>
+<p>FortiOS 7.6, IPS motoruna <strong>FortiGuard AI-Based Inline Malware Prevention</strong> motorunu entegre eder. Önceki sürümde imza tabanlı çalışan IPS'e ek olarak, bilinmeyen dosya ve trafik desenleri artık makine öğrenmesi modeliyle analiz ediliyor. Bu özellik özellikle zero-day exploit tespitinde belirgin iyileşme sağlıyor.</p>
+<ul>
+  <li>Sandbox entegrasyonuna gerek kalmadan inline ML analizi</li>
+  <li>FortiGuard tehdit beslemesiyle senkronize model güncellemeleri</li>
+  <li>Encrypted traffic analysis için geliştirilmiş parmak izi motoru</li>
+</ul>
+
+<h3>SSL Deep Inspection İyileştirmeleri</h3>
+<p>TLS 1.3 ile ECH (Encrypted Client Hello) protokolü artık tam desteklenmektedir. Önceki FortiOS sürümlerinde TLS 1.3 ECH trafiğinin içeriği incelenemiyordu; 7.6 ile bu boşluk kapanmıştır.</p>
+
+<h3>FortiGuard DNS Filtreleme Genişlemesi</h3>
+<p>DNS filtreleme veritabanı yeniden sınıflandırıldı. Özellikle <strong>Malicious URL</strong> ve <strong>Phishing</strong> kategorilerinde kapsam genişledi. 7.4'ten geçiş yapanlar mevcut DNS filtre profillerini gözden geçirmeli; bazı URL kategorisi ID'leri değişmiş olabilir.</p>
+
+<h2>SD-WAN Yenilikleri</h2>
+
+<h3>Application-Aware Routing Genişlemesi</h3>
+<p>Uygulama tanıma veritabanı 7.6'da önemli ölçüde genişledi. SaaS uygulamaları (Salesforce, ServiceNow, SAP BTP) için ayrıntılı yönlendirme politikaları oluşturulabiliyor. Her uygulama için ayrı SLA eşiği tanımlanabiliyor.</p>
+
+<h3>Passive WAN Health Monitoring</h3>
+<p>Aktif probe yanında <strong>passive monitoring</strong> seçeneği eklendi. Aktif probe trafiği olmaksızın gerçek uygulama trafiğindeki gecikme ve paket kaybı istatistiklerinden hat sağlığı değerlendirilebiliyor. Probe trafiğini ISP'nin saymasını istemeyenler için ideal.</p>
+
+<h2>ZTNA ve Erişim Kontrol Yenilikleri</h2>
+
+<h3>ZTNA 2.0 Altyapısı</h3>
+<p>FortiOS 7.6, Fortinet'in ZTNA 2.0 mimarisini tam olarak destekler. 7.4'teki ZTNA proxy moduna ek olarak <strong>inline ZTNA</strong> modu geldi: kullanıcı uygulamayı doğrudan FortiGate üzerinden erişiyor, ayrı bir FortiClient kurulumu gerekmeyebiliyor (tarayıcı tabanlı erişim için).</p>
+
+<h3>Device Posture Check Genişlemesi</h3>
+<p>ZTNA erişim politikalarında cihaz durumu kontrolü zenginleşti:</p>
+<ul>
+  <li>Windows Hello for Business sertifika doğrulaması</li>
+  <li>Disk şifreleme (BitLocker/FileVault) kontrolü</li>
+  <li>EDR ajan sürümü ve durum doğrulaması (FortiEDR, CrowdStrike, Microsoft Defender)</li>
+</ul>
+
+<h2>Yönetim ve Operasyon Yenilikleri</h2>
+
+<h3>FortiOS CLI Geliştirmeleri</h3>
+<p>Birçok sık kullanılan işlem artık daha az komutla tamamlanabiliyor. Özellikle SD-WAN rule yönetimi ve policy klonlama CLI'da belirgin şekilde hızlandı.</p>
+
+<h3>REST API Kapsamı</h3>
+<p>7.6 ile REST API endpoint sayısı artırıldı. Özellikle <strong>FortiOS Automation Stitch</strong>'in API üzerinden yönetimi genişletildi. Ansible ve Terraform playbook'larını kullanan ekipler için önemli iyileşmeler içeriyor.</p>
+
+<h3>Dashboard Yenilikleri</h3>
+<p>Merkezi yönetim paneli yeniden tasarlandı. Yeni <strong>Security Posture Score</strong> widgeti, FortiGate'in mevcut güvenlik yapılandırmasını 0-100 arası puanla değerlendirerek iyileştirme önerileri sunuyor.</p>
+
+<h2>7.4'ten 7.6'ya Geçiş: Dikkat Edilmesi Gerekenler</h2>
+
+<h3>Kaldırılan Özellikler</h3>
+<ul>
+  <li><strong>SSL VPN Web Mode bazı widget'ları:</strong> Eski SSL VPN portal widget kütüphanesi kaldırıldı; özel portal teması kullananlar yeniden düzenlemeli</li>
+  <li><strong>Eski IPS imza formatı:</strong> Custom IPS imzaları yeni formata dönüştürülmeli; Fortinet migration script sağlıyor</li>
+  <li><strong>BGP route-reflector eski syntax:</strong> Bazı BGP komutları FortiOS 7.6'da farklı hiyerarşiye taşındı</li>
+</ul>
+
+<h3>Davranış Değişiklikleri</h3>
+<ul>
+  <li>DNS proxy varsayılan davranışı değişti: 7.4'te recursive DNS kapalıyken 7.6'da varsayılan açık</li>
+  <li>SD-WAN SLA probe varsayılan interval 1000ms'den 500ms'ye düştü — trafik artışına dikkat</li>
+  <li>Admin timeout varsayılanı 480 dakikadan 60 dakikaya indirildi (güvenlik iyileştirmesi)</li>
+</ul>
+
+<h3>Geçiş Öncesi Kontrol Listesi</h3>
+<ol>
+  <li>Mevcut FortiOS sürümünü not edin; 7.6'ya doğrudan geçiş desteklenen minimum sürümü kontrol edin</li>
+  <li>Tam konfigürasyon yedeği alın (<code>execute backup full-config</code>)</li>
+  <li>Aktif özelleştirilmiş IPS imzalarını kontrol edin</li>
+  <li>SSL VPN portal özelleştirmelerini belgeleyin</li>
+  <li>Bakım penceresi belirleyin — upgrade işlemi cihaza göre 5-15 dakika sürer</li>
+  <li>HA ortamında önce secondary cihazı güncelleyin, failover test edin, sonra primary'yi güncelleyin</li>
+</ol>
+
+<h2>Sonuç</h2>
+<p>FortiOS 7.6, AI destekli güvenlik analizi, güçlendirilmiş ZTNA altyapısı ve SD-WAN esnekliğiyle kurumsal ağ güvenliğinde önemli bir adım sunuyor. Geçiş öncesinde davranış değişikliklerini incelemek ve test ortamında doğrulama yapmak zaman kaybını önler. Lider Network, FortiGate 7.6 geçiş planlaması ve yapılandırması konusunda profesyonel destek sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "fortigate-bgp-ospf-dinamik-routing-kurumsal-rehber",
+    title: "FortiGate BGP ve OSPF Dinamik Routing: Kurumsal Ağ Tasarımı için Adım Adım Rehber",
+    excerpt:
+      "Kurumsal ağlarda FortiGate üzerinde BGP ve OSPF protokollerini yapılandırmak, ISP bağlantısını yönetmek ve çoklu site ağlarını dinamik routing ile birleştirmek için kapsamlı teknik rehber. eBGP, iBGP, OSPF area tasarımı ve route redistribution.",
+    category: "fortigate-ngfw",
+    categoryColor: "#EE3124",
+    tags: ["FortiGate", "BGP", "OSPF", "Dinamik Routing", "Fortinet", "Kurumsal Ağ", "FortiOS", "eBGP"],
+    publishedAt: "2026-11-27",
+    readTime: 12,
+    featured: false,
+    content: `
+<h2>Neden Dinamik Routing?</h2>
+<p>Statik routing küçük ağlarda yeterli olsa da çoklu site, birden fazla ISP veya partner bağlantısı olan kurumsal ortamlarda yönetilemez hale gelir. <strong>Dinamik routing protokolleri</strong> (BGP, OSPF) ağ topolojisindeki değişikliklere otomatik adapte olur, hata toleransı sağlar ve yönetim yükünü önemli ölçüde azaltır.</p>
+
+<h2>BGP (Border Gateway Protocol)</h2>
+
+<h3>BGP Temel Kavramlar</h3>
+<ul>
+  <li><strong>AS (Autonomous System):</strong> Tek bir yönetim altındaki ağ bloğu; ISP'lerin ve büyük kurumların internet'teki kimliği</li>
+  <li><strong>eBGP (External BGP):</strong> Farklı AS numaralı cihazlar arasındaki BGP — ISP bağlantısı için</li>
+  <li><strong>iBGP (Internal BGP):</strong> Aynı AS içindeki cihazlar arası BGP — büyük kurumsal kampüs ağları için</li>
+  <li><strong>BGP Peer / Neighbor:</strong> BGP oturumu kurulan karşı taraf</li>
+  <li><strong>Prefix / Route:</strong> BGP ile duyurulan IP adresi bloğu</li>
+</ul>
+
+<h3>ISP ile eBGP Yapılandırması</h3>
+<p>Senaryo: FortiGate'in wan1 arayüzü ISP1'e bağlı; ISP AS: 65001, Şirket AS: 65100</p>
+<pre><code>config router bgp
+    set as 65100
+    set router-id 203.0.113.1
+    config neighbor
+        edit "203.0.113.254"      # ISP1 gateway
+            set remote-as 65001
+            set description "ISP1-eBGP"
+            set activate enable
+            set soft-reconfiguration enable
+        next
+    end
+    config network
+        edit 1
+            set prefix 203.0.113.0/24   # Şirkete ait IP bloğu
+        next
+    end
+end</code></pre>
+
+<h3>BGP Route Filtreleme</h3>
+<p>ISP'den gelen tüm internet rotalarını kabul etmek yerine yalnızca default route almak daha yaygın ve güvenli bir yöntemdir:</p>
+<pre><code>config router prefix-list
+    edit "allow-default-only"
+        config rule
+            edit 1
+                set prefix 0.0.0.0/0
+                set ge 0
+                set le 0
+            next
+        end
+    next
+end
+
+config router bgp
+    config neighbor
+        edit "203.0.113.254"
+            set prefix-list-in "allow-default-only"
+        next
+    end
+end</code></pre>
+
+<h3>iBGP ile Çoklu Site</h3>
+<p>İstanbul ve Ankara ofisleri arasında iBGP kurmak için her iki FortiGate'e aynı AS numarası verilir:</p>
+<pre><code># İstanbul FortiGate
+config router bgp
+    set as 65100
+    config neighbor
+        edit "10.10.10.2"    # Ankara FortiGate loopback/tunnel IP
+            set remote-as 65100
+            set next-hop-self enable    # iBGP için önemli
+            set update-source "lo0"
+        next
+    end
+end</code></pre>
+
+<h2>OSPF (Open Shortest Path First)</h2>
+
+<h3>OSPF Temel Kavramlar</h3>
+<ul>
+  <li><strong>Area:</strong> OSPF ağını bölümlere ayıran mantıksal birim; Area 0 (Backbone) zorunludur</li>
+  <li><strong>DR/BDR:</strong> Çok erişimli ağlarda seçilen Designated Router — LSA flood'unu azaltır</li>
+  <li><strong>LSA (Link State Advertisement):</strong> OSPF'in routing bilgisini yayma mekanizması</li>
+  <li><strong>SPF Algoritması:</strong> Her router'ın ağın tam haritasını çizdiği Dijkstra algoritması</li>
+</ul>
+
+<h3>FortiGate OSPF Yapılandırması</h3>
+<pre><code>config router ospf
+    set router-id 10.1.1.1
+    config area
+        edit 0.0.0.0
+        next
+        edit 0.0.0.1       # Şube area'sı (stub)
+            set type stub
+        next
+    end
+    config ospf-interface
+        edit "LAN-OSPF"
+            set interface "port2"
+            set area 0.0.0.0
+            set hello-interval 10
+            set dead-interval 40
+            set priority 100       # Bu FortiGate DR olsun
+        next
+        edit "WAN-OSPF"
+            set interface "port3"
+            set area 0.0.0.1
+        next
+    end
+    config network
+        edit 1
+            set prefix 10.1.0.0/16
+            set area 0.0.0.0
+        next
+    end
+end</code></pre>
+
+<h3>OSPF ile BGP Route Redistribution</h3>
+<p>BGP'den öğrenilen rotaları iç ağda OSPF ile dağıtmak için:</p>
+<pre><code>config router ospf
+    config redistribute bgp
+        set status enable
+        set metric 20
+        set metric-type 2    # E2 — dış rota olarak işaretlenir
+    end
+end</code></pre>
+
+<h2>BGP vs OSPF: Hangisini Seçmeli?</h2>
+<table>
+  <thead><tr><th>Kriter</th><th>BGP</th><th>OSPF</th></tr></thead>
+  <tbody>
+    <tr><td>Kullanım alanı</td><td>ISP bağlantısı, WAN, farklı organizasyonlar arası</td><td>Kampüs içi, aynı organizasyon içi</td></tr>
+    <tr><td>Yakınsama hızı</td><td>Yavaş (saniyeler - dakikalar)</td><td>Hızlı (saniyeler)</td></tr>
+    <tr><td>Politika esnekliği</td><td>Çok yüksek (route-map, community, MED)</td><td>Sınırlı</td></tr>
+    <tr><td>Ölçeklenebilirlik</td><td>İnternet ölçeği (800K+ prefix)</td><td>Büyük ağlarda area tasarımı gerekir</td></tr>
+    <tr><td>Yapılandırma karmaşıklığı</td><td>Yüksek</td><td>Orta</td></tr>
+    <tr><td>FortiGate desteği</td><td>Tam eBGP/iBGP, route-map, community</td><td>Area, stub, NSSA, authentication</td></tr>
+  </tbody>
+</table>
+
+<h2>Sorun Giderme Komutları</h2>
+<pre><code># BGP
+get router info bgp summary          # Peer durumu ve prefix sayısı
+get router info bgp neighbors        # Detaylı neighbor bilgisi
+get router info routing-table bgp    # BGP'den öğrenilen rotalar
+diagnose ip router bgp all enable    # BGP debug (dikkatli kullanın)
+
+# OSPF
+get router info ospf neighbor        # OSPF neighbor tablosu
+get router info ospf database        # LSDB (tüm LSA'lar)
+get router info routing-table ospf   # OSPF rota tablosu
+diagnose ip router ospf all enable   # OSPF debug</code></pre>
+
+<h2>Güvenlik Önerileri</h2>
+<ul>
+  <li><strong>BGP Authentication:</strong> ISP ile MD5 authentication kullanın (<code>set password</code>)</li>
+  <li><strong>OSPF Authentication:</strong> Area bazında MD5 veya text authentication aktifleştirin</li>
+  <li><strong>Prefix listeleri:</strong> BGP'de maksimum prefix limiti tanımlayın; BGP hijack ve misconfiguration'dan korur</li>
+  <li><strong>Route filtering:</strong> Tüm prefixleri değil, yalnızca ihtiyaç duyulanları duyurun/kabul edin</li>
+  <li><strong>Passive interface:</strong> OSPF'in son kullanıcı arayüzlerine (LAN) neighbor kurmaya çalışmasını önleyin</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>FortiGate, hem BGP hem de OSPF için kurumsal düzeyde destek sunar. ISP bağlantıları için eBGP, iç ağ yönlendirmesi için OSPF ve çoklu ISP politikası için iBGP kombinasyonu kurumsal ağlarda sık kullanılan bir mimaridir. Lider Network, FortiGate dinamik routing tasarımı ve yapılandırması konusunda uzman desteği sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "fidye-yazilimi-saldirisi-sonrasi-kurumsal-kurtarma-plani",
+    title: "Fidye Yazılımı Saldırısı Sonrası Kurtarma: Kurumsal 72 Saatlik Eylem Planı",
+    excerpt:
+      "Fidye yazılımı saldırısı geçiren kurumlar ilk 72 saatte ne yapmalı? Acil müdahale, hasarın sınırlandırılması, kanıt koruma, yedekten dönüş ve iş sürekliliği adımlarını ve saldırı sonrası alınacak kalıcı güvenlik önlemlerini anlatıyoruz.",
+    category: "siber-guvenlik",
+    categoryColor: "#1e3a5f",
+    tags: ["Fidye Yazılımı", "Ransomware", "Siber Olay Müdahalesi", "Kurtarma", "Yedekleme", "Siber Güvenlik", "IR", "İş Sürekliliği"],
+    publishedAt: "2026-11-27",
+    readTime: 11,
+    featured: false,
+    content: `
+<h2>Neden 72 Saat Kritik?</h2>
+<p>Fidye yazılımı saldırısının ilk 72 saati, hasarın boyutunu ve kurtarma süresini büyük ölçüde belirler. Bu sürede doğru kararlar alınmazsa: şifrelenmiş sistemlerin sayısı artabilir, kanıtlar yok edilebilir, yetkili makamlar gerekli bildirimi zamanında alamayabilir ve kurtarma maliyeti katlanabilir. Sistematik bir eylem planı bu riski minimize eder.</p>
+
+<h2>Saat 0–2: Acil Müdahale ve İzolasyon</h2>
+
+<h3>1. Panik Yapmayın — Sistematik Hareket Edin</h3>
+<p>İlk tepki kritiktir. Saldırı fidye yazılımı olduğu kesinleşmeden sistemleri kapatmayın; acele kapatma aktif şifrelemeyi keser ancak kanıtları da yok edebilir.</p>
+
+<h3>2. Etkilenen Sistemleri Ağdan İzole Edin</h3>
+<ul>
+  <li>Etkilenen sistemlerin ağ kablosunu veya Wi-Fi bağlantısını kesin</li>
+  <li>FortiGate üzerinden etkilenen VLAN/segmenti internet erişiminden ayırın</li>
+  <li>Etkilenmeyen sistemleri koruma altına alın — saldırı lateral movement ile yayılıyor olabilir</li>
+  <li>VPN bağlantılarını kesin; uzak çalışanlar şifreli diskleri ağa eşleyemeyecek</li>
+</ul>
+
+<h3>3. Kritik Bilgileri Kaydedin</h3>
+<p>İzolasyon öncesinde, güvenli bir sistemden veya telefonla fotoğraflayarak:</p>
+<ul>
+  <li>Fidye notu ekran görüntüsü (dosya adı ve içeriği)</li>
+  <li>Etkilenen dosya uzantıları ve şifrelenmiş klasörler</li>
+  <li>Saldırının başladığı tahmini saat ve ilk tespit eden kişi</li>
+  <li>Çalışır durumdaki sistemlerin listesi</li>
+</ul>
+
+<h3>4. Olayı Bildirin</h3>
+<ul>
+  <li>Üst yönetimi bilgilendirin — karar yetkisi olan kişiler dahil olmalı</li>
+  <li>Türkiye'de BTK'ya siber olay bildirimi yapılması yasal zorunluluktur (kritik altyapı/kamu kurumları için)</li>
+  <li>KVKK kapsamındaki kişisel veri ihlali söz konusuysa 72 saat içinde Kişisel Verileri Koruma Kurumu'na bildirim yapılmalıdır</li>
+  <li>Siber sigorta poliçeniz varsa sigorta şirketini arayın — genellikle IR firması yönlendirirler</li>
+</ul>
+
+<h2>Saat 2–12: Hasarın Belirlenmesi ve Kanıt Koruma</h2>
+
+<h3>5. Kapsamı Belirleyin</h3>
+<ul>
+  <li>Kaç sistem etkilendi? Domain controller, dosya sunucusu, veritabanı, iş istasyonu ayrı ayrı sayın</li>
+  <li>Yedekleme sistemleri etkilendi mi? Offline yedek var mı?</li>
+  <li>ERP, muhasebe, üretim sistemleri çalışıyor mu?</li>
+  <li>Veri sızıntısı oldu mu? (Double extortion — şifreleme + veri çalma)</li>
+</ul>
+
+<h3>6. Fidye Yazılımını Tanımlayın</h3>
+<p>Fidye notunu ve şifreli dosya uzantısını <strong>nomoreransom.org</strong> veya <strong>ID Ransomware</strong> sitesine yükleyin. Bilinen fidye yazılımlarının bir kısmı için ücretsiz şifre çözücü mevcuttur. Fidye ödemeden önce bu adımı mutlaka yapın.</p>
+
+<h3>7. Adli Görüntü Alın (Mümkünse)</h3>
+<p>En az bir etkilenen sistemin disk görüntüsünü almak, sonraki analiz ve sigorta/hukuk süreci için değerlidir:</p>
+<ul>
+  <li>Sistemi kapatmadan önce RAM görüntüsü alın (saldırgan süreçleri bellekte olabilir)</li>
+  <li>Disk görüntüsü için FTK Imager veya dd kullanın</li>
+  <li>Görüntüleri etkilenmemiş, izole bir depolama alanında saklayın</li>
+</ul>
+
+<h3>8. Giriş Noktasını Tespit Etmeye Çalışın</h3>
+<p>Saldırı genellikle şu vektörlerden girer:</p>
+<ul>
+  <li>Kimlik avı e-postası (phishing) → çalışan bir makineye bulaştı</li>
+  <li>RDP exposed (varsayılan port 3389 veya NLA devre dışı)</li>
+  <li>VPN açığı (Fortinet, Pulse, Citrix CVE'leri hedef alınır)</li>
+  <li>Supply chain (güvenilir bir yazılımın güncelleme mekanizması)</li>
+  <li>İçeriden gelen tehdit</li>
+</ul>
+<p>Firewall logları, Windows Event Log (4624/4625/4648) ve EDR telemetrisi giriş noktasını gösterebilir.</p>
+
+<h2>Saat 12–48: Kurtarma Başlangıcı</h2>
+
+<h3>9. Temiz Altyapı Kurun</h3>
+<p>Etkilenen sistemleri olduğu gibi temizlemek yerine temiz bir altyapı üzerinde yeniden kurulum yapılması önerilir:</p>
+<ul>
+  <li>Kritik sunucular için yeni VM oluşturun</li>
+  <li>İşletim sistemi temiz kurulum — etkilenen sistem imajından restore etmeyin</li>
+  <li>Aktif Directory sağlıksa domain'e bağlayın; AD da etkilendiyse AD kurtarması ayrı planlayın</li>
+</ul>
+
+<h3>10. Yedekten Dönüş Önceliklendirmesi</h3>
+<p>Önce kritik sistemleri çalışır hale getirin. Öncelik sırası genellikle:</p>
+<ol>
+  <li>Domain Controller / Active Directory</li>
+  <li>DNS ve temel ağ hizmetleri</li>
+  <li>ERP / Muhasebe / Üretim sistemleri</li>
+  <li>E-posta</li>
+  <li>Dosya sunucuları</li>
+  <li>İş istasyonları</li>
+</ol>
+<p><strong>Yedeklerin güvenilirliğini doğrulayın</strong> — fidye yazılımları çoğu zaman yedekleme sistemlerini de hedef alır. Yedekten önce yedek sisteminin temiz olduğunu kontrol edin.</p>
+
+<h2>Saat 48–72: Güvenli Operasyona Dönüş</h2>
+
+<h3>11. Kimlik Bilgilerini Sıfırlayın</h3>
+<p>Saldırgan ağınızda bir süre kalmışsa tüm kimlik bilgilerinin ele geçirilmiş olduğunu varsayın:</p>
+<ul>
+  <li>Tüm kullanıcı Active Directory şifrelerini sıfırlayın (force password reset)</li>
+  <li>Servis hesaplarının şifrelerini değiştirin</li>
+  <li>KRBTGT hesabını iki kez sıfırlayın (Golden Ticket saldırısını önlemek için)</li>
+  <li>VPN, firewall, switch yönetim şifrelerini değiştirin</li>
+  <li>MFA'sız erişimi geçici olarak engelleyin</li>
+</ul>
+
+<h3>12. Giriş Noktasını Kapatın</h3>
+<p>Kurtarma yapılsa bile giriş noktası açık kaldığı sürece ikinci saldırı riski devam eder. Tespit ettiğiniz açığı kapatın: yamaları uygulayın, exposed RDP'yi kapatın, VPN açığını güncelleyin.</p>
+
+<h2>Fidye Ödemeli mi?</h2>
+<p>Bu karar her vakada organizasyona ve koşullara bağlı olsa da genel değerlendirmeler şöyledir:</p>
+<ul>
+  <li>Fidye ödemek veri geri alınacağını garanti etmez — fidye gruplarının yaklaşık %30'u ödeme sonrasında çalışır şifre çözücü sağlamaz</li>
+  <li>Ödeme yapanların önemli bir kısmı tekrar hedef alınır ("ödeme yapan organizasyon" listesi satılır)</li>
+  <li>Bazı ülkelerde yaptırım uygulanan kişilere/gruplara fidye ödemek yasadışıdır</li>
+  <li>Sigorta şirketiniz ve hukuk danışmanınızla görüşmeden karar vermeyin</li>
+</ul>
+
+<h2>Saldırı Sonrası Kalıcı Önlemler</h2>
+<ul>
+  <li>Offline / immutable yedekleme altyapısı kurun (Synology Air Gap, tepe kasası)</li>
+  <li>EDR/XDR çözümü uygulayın (FortiEDR, Bitdefender GZ Ultra, CrowdStrike)</li>
+  <li>MFA'yı tüm uzak erişim noktalarında zorunlu kılın</li>
+  <li>Ağ segmentasyonunu güçlendirin — VLAN mikrosegmentasyon</li>
+  <li>Privileged Access Management (PAM) çözümü değerlendirin</li>
+  <li>Siber olay müdahale tatbikatı (tabletop exercise) yılda en az iki kez yapın</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>Fidye yazılımı saldırısı organizasyonlar için son derece yıkıcı olabilir; ancak doğru hazırlık ve sistematik müdahaleyle etkisi minimize edilebilir. Lider Network, siber olay müdahalesi, FortiGate tabanlı ağ güvenliği sertleştirmesi ve fidye yazılımı koruma mimarisi konularında kurumsal destek sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "microsoft-entra-id-kosullu-erisim-kurumsal-yapilandirma",
+    title: "Microsoft Entra ID Koşullu Erişim: Kurumsal Sıfır Güven Erişim Politikaları",
+    excerpt:
+      "Microsoft Entra ID (eski adıyla Azure AD) Koşullu Erişim ile kurumsal uygulamalara yönelik sıfır güven erişim politikaları nasıl oluşturulur? MFA zorunluluğu, cihaz uyumluluğu, konum bazlı kısıtlama ve uygulama bazlı erişim kontrolünü adım adım anlatıyoruz.",
+    category: "microsoft",
+    categoryColor: "#0078D4",
+    tags: ["Microsoft Entra ID", "Azure AD", "Koşullu Erişim", "MFA", "Sıfır Güven", "ZTNA", "Microsoft 365", "Kimlik Güvenliği"],
+    publishedAt: "2026-11-27",
+    readTime: 9,
+    featured: false,
+    content: `
+<h2>Koşullu Erişim Nedir?</h2>
+<p><strong>Microsoft Entra ID Koşullu Erişim (Conditional Access)</strong>, bulut ve şirket içi uygulamalara erişimi kullanıcı, cihaz, konum ve uygulama riskine göre dinamik olarak kontrol eden sıfır güven kimlik platformudur. "Şirket ağından erişiyorsa izin ver" mantığının ötesine geçerek her erişim isteğini bağlamsal sinyallerle değerlendirir.</p>
+
+<p>Temel mantık: <strong>Sinyal → Karar → Zorlama</strong></p>
+<ul>
+  <li><strong>Sinyal:</strong> Kim (kullanıcı, grup), ne (uygulama), nereden (IP, ülke, cihaz), nasıl risk (sign-in riski, kullanıcı riski)</li>
+  <li><strong>Karar:</strong> İzin ver, MFA zorunlu kıl, engelle</li>
+  <li><strong>Zorlama:</strong> Policy engine kararı uygular</li>
+</ul>
+
+<h2>Ön Koşullar</h2>
+<ul>
+  <li><strong>Entra ID P1 veya P2 lisansı</strong> (Microsoft 365 Business Premium dahil)</li>
+  <li>Kullanıcıların Entra ID kimliği (hybrid join veya cloud-only)</li>
+  <li>Politikaları test etmek için pilot kullanıcı grubu</li>
+  <li>MFA kayıt kampanyası tamamlanmış olmalı — MFA kaydı olmayan kullanıcılara MFA zorunlu policy kilitleyebilir</li>
+</ul>
+
+<h2>Temel Politikalar: Nereden Başlamalı?</h2>
+
+<h3>Politika 1 — Tüm Kullanıcılara MFA Zorunluluğu</h3>
+<p>En temel ve etkili politika. <strong>Entra Admin Center → Protection → Conditional Access → New Policy</strong></p>
+<ul>
+  <li><strong>Users:</strong> All users (istisna: break-glass hesapları)</li>
+  <li><strong>Target resources:</strong> All cloud apps</li>
+  <li><strong>Conditions:</strong> Boş bırakın (tüm koşullarda geçerli)</li>
+  <li><strong>Grant:</strong> Require multifactor authentication</li>
+  <li><strong>Session:</strong> Sign-in frequency: 1 gün (opsiyonel)</li>
+  <li><strong>Enable Policy:</strong> Report-only (önce test!)</li>
+</ul>
+<p>Report-only modunda policy etkinleştirilir ama uygulanmaz; "What if" aracıyla ve sign-in loglarında policy'nin hangi kullanıcıları etkileyeceği görülür.</p>
+
+<h3>Politika 2 — Yönetici Hesapları için Güçlü Koruma</h3>
+<ul>
+  <li><strong>Users:</strong> Directory roles → Global Administrator, Privileged Role Administrator, Security Administrator (en az privileged admin rolleri)</li>
+  <li><strong>Target resources:</strong> All cloud apps</li>
+  <li><strong>Grant:</strong> Require MFA + Require compliant device</li>
+  <li><strong>Session:</strong> Sign-in frequency: 4 saat, persistent browser session: Never</li>
+</ul>
+
+<h3>Politika 3 — Riskli Oturumları Engelle</h3>
+<p>Bu politika için Entra ID P2 gereklidir (Identity Protection).</p>
+<ul>
+  <li><strong>Users:</strong> All users</li>
+  <li><strong>Conditions → Sign-in risk:</strong> High</li>
+  <li><strong>Grant:</strong> Block access (veya Require MFA + password change)</li>
+</ul>
+
+<h3>Politika 4 — Uyumsuz Cihazları Engelle</h3>
+<p>Microsoft Intune ile yönetilen ve uyumluluk politikasını geçen cihazlara erişim kısıtlaması:</p>
+<ul>
+  <li><strong>Users:</strong> All users</li>
+  <li><strong>Target resources:</strong> Exchange Online, SharePoint Online</li>
+  <li><strong>Grant:</strong> Require compliant device veya Require Hybrid Entra ID joined device</li>
+</ul>
+
+<h3>Politika 5 — Coğrafi Kısıtlama (Named Locations)</h3>
+<p>Türkiye dışından erişimi MFA ile zorlamak veya engellemek:</p>
+<ol>
+  <li>Named Locations → Türkiye lokasyonu tanımlayın (ülke bazlı)</li>
+  <li>Policy: Users: All, Conditions → Locations: Exclude Türkiye, Grant: Block veya Require MFA</li>
+</ol>
+
+<h2>Uygulama Özel Politikaları</h2>
+
+<h3>Hassas Uygulamalara Ekstra Güvenlik</h3>
+<p>ERP, finans sistemi veya HR uygulaması gibi kritik uygulamalara ek koruma:</p>
+<ul>
+  <li>Target resource olarak yalnızca o uygulamayı seçin</li>
+  <li>MFA + uyumlu cihaz zorunluluğu uygulayın</li>
+  <li>Sign-in frequency düşük tutun (8 saat)</li>
+  <li>Uygulama erişim kontrolü (App Enforced Restrictions) ile read-only mod uygulayın belirli koşullarda</li>
+</ul>
+
+<h3>BYOD için Uygulama Koruma Politikası</h3>
+<p>Şirket cihazı olmayan (BYOD) kullanıcılar için Intune App Protection Policy ile Outlook/Teams verisi cihaza kopyalanmasını engelleyebilirsiniz. Conditional Access'te:</p>
+<ul>
+  <li>Grant: Require approved client app veya app protection policy</li>
+  <li>Bu kullanıcılar yalnızca Outlook for iOS/Android üzerinden erişebilir, tarayıcı veya başka uygulamalardan erişemez</li>
+</ul>
+
+<h2>Break-Glass Hesapları</h2>
+<p>Tüm koşullu erişim politikalarında en az iki <strong>break-glass (acil durum)</strong> hesabını hariç tutun. Bu hesaplar kilitlenirse tüm Entra yönetimini kaybedebilirsiniz:</p>
+<ul>
+  <li>Kullanıcı adı tabanlı MFA yerine hardware token veya FIDO2 key kullanın</li>
+  <li>Federe olmayan (@organizasyon.onmicrosoft.com) hesap kullanın</li>
+  <li>Bu hesaplara erişimi monitörize edin; alarm kurun</li>
+  <li>Kimlik bilgilerini güvenli fiziksel ortamda saklayın</li>
+</ul>
+
+<h2>Politika Test Yöntemi</h2>
+<ol>
+  <li>Önce <strong>Report-only</strong> modunda aktifleştirin</li>
+  <li>Sign-in loglarında (Entra → Monitoring → Sign-in logs) policy sonuçlarını 1-2 hafta izleyin</li>
+  <li>"What If" aracıyla belirli kullanıcı/koşul kombinasyonlarını simüle edin</li>
+  <li>Pilot grupla On moduna geçin</li>
+  <li>IT yardım masasını bilgilendirin — MFA kayıt sorunları artabilir</li>
+  <li>Genel kullanıcılara kademeli dağıtım yapın</li>
+</ol>
+
+<h2>Sık Yapılan Hatalar</h2>
+<ul>
+  <li><strong>MFA kaydı tamamlanmadan policy devreye almak:</strong> Kullanıcılar kilitlenir; önce SSPR/MFA kayıt kampanyası yapın</li>
+  <li><strong>Break-glass hesaplarını unutmak:</strong> En kritik hata; tüm admin erişimi kilitlenebilir</li>
+  <li><strong>Service account'ları kapsama almak:</strong> Azure hizmet hesapları koşullu erişim dışında tutulmalı veya ayrı politika uygulanmalı</li>
+  <li><strong>Legacy authentication'ı unutmak:</strong> Eski IMAP/SMTP protokollerini bloke etmeden MFA'nın bypass yolu kalır; ayrı bir "Block legacy authentication" policy zorunlu</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>Microsoft Entra ID Koşullu Erişim, bulut kimlik güvenliğinin temel yapı taşıdır. Temel politikaların Report-only modunda test edilmesi, MFA kayıt kampanyası ve break-glass hesap yönetimi doğru uygulandığında kurumsal sıfır güven mimarisinin önemli bir katmanını oluşturur. Lider Network, Microsoft 365 ve Entra ID yapılandırması, Intune MDM/MAM ve kimlik güvenliği projelerinde profesyonel destek sunmaktadır.</p>
+    `,
+  },
+
 ];
 
 export function getPost(slug: string): BlogPost | undefined {
