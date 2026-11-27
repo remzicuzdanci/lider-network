@@ -10966,6 +10966,813 @@ diagnose ip router ospf all enable   # OSPF debug</code></pre>
     `,
   },
 
+  // ─── EK MAKALELER (Kasım 2026) ───────────────────────────────────────────
+
+  {
+    slug: "fortisase-nedir-bulut-tabanli-ag-guvenligi-mimarisi",
+    title: "FortiSASE Nedir? Bulut Tabanlı Ağ Güvenliği ve SASE Mimarisi",
+    excerpt:
+      "FortiSASE, Fortinet'in bulut üzerinden sunduğu SD-WAN, Secure Web Gateway, CASB, ZTNA ve FWaaS bileşenlerini birleştiren SASE platformudur. Uzak çalışanlar ve şubeler için merkezi güvenlik politikası nasıl uygulanır, FortiGate ile nasıl entegre çalışır?",
+    category: "cloud-sase",
+    categoryColor: "#6366f1",
+    tags: ["FortiSASE", "SASE", "Fortinet", "ZTNA", "CASB", "SWG", "FWaaS", "Uzak Çalışma", "SD-WAN"],
+    publishedAt: "2026-11-26",
+    readTime: 10,
+    featured: false,
+    content: `
+<h2>SASE Nedir?</h2>
+<p><strong>SASE (Secure Access Service Edge)</strong>, Gartner'ın 2019'da tanımladığı mimaridir: ağ güvenliği fonksiyonlarını (SWG, CASB, FWaaS, ZTNA) ve WAN yeteneklerini (SD-WAN) tek bir bulut tabanlı platformda birleştirme vizyonu. Geleneksel güvenlik mimarisinde kullanıcılar merkezi veri merkezine tünel kurar, trafik orada incelenir; SASE'de güvenlik kontrolü kullanıcının bulunduğu yere yakın, bulut PoP'larında gerçekleşir.</p>
+
+<h2>FortiSASE Bileşenleri</h2>
+<table>
+  <thead><tr><th>Bileşen</th><th>Açıklama</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Secure Web Gateway (SWG)</strong></td><td>Web trafiği inceleme, URL filtreleme, SSL deep inspection, anti-malware</td></tr>
+    <tr><td><strong>Cloud Access Security Broker (CASB)</strong></td><td>SaaS uygulama görünürlüğü, shadow IT tespiti, veri sızıntısı kontrolü</td></tr>
+    <tr><td><strong>Firewall as a Service (FWaaS)</strong></td><td>Bulut tabanlı yeni nesil güvenlik duvarı; L4-L7 inceleme, IPS, AntiVirus</td></tr>
+    <tr><td><strong>ZTNA (Zero Trust Network Access)</strong></td><td>Uygulama bazlı erişim kontrolü; VPN'in yerini alır</td></tr>
+    <tr><td><strong>SD-WAN Entegrasyonu</strong></td><td>Şube FortiGate'lerini FortiSASE PoP'larına bağlar; merkezi politika</td></tr>
+    <tr><td><strong>DLP (Data Loss Prevention)</strong></td><td>Bulut uygulamalarına yüklenen hassas verilerin tespiti</td></tr>
+  </tbody>
+</table>
+
+<h2>FortiSASE Nasıl Çalışır?</h2>
+
+<h3>Uzak Kullanıcı Senaryosu</h3>
+<p>Uzaktan çalışan bir kullanıcı dizüstü bilgisayarından internete bağlandığında:</p>
+<ol>
+  <li>FortiClient kurulu dizüstü, en yakın FortiSASE PoP'una IPsec/SSL tüneli kurar (otomatik)</li>
+  <li>Tüm internet trafiği bu tünelden geçer — web, SaaS, bulut uygulamaları</li>
+  <li>FortiSASE PoP'unda SWG malware taraması, URL filtreleme ve CASB kontrolü uygulanır</li>
+  <li>Kurumsal uygulamalara erişim ZTNA politikasına göre kontrol edilir</li>
+  <li>Tüm olaylar merkezi FortiSASE konsolunda loglanır</li>
+</ol>
+
+<h3>Şube Senaryosu</h3>
+<p>Şubedeki FortiGate, SD-WAN ile FortiSASE PoP'una bağlanır. Şube kullanıcılarının trafiği şube FortiGate → FortiSASE PoP → İnternet yolunu izler. Merkezi güvenlik politikası tüm şubelere tek noktadan uygulanır.</p>
+
+<h2>FortiSASE vs FortiGate: Nasıl Birlikte Çalışır?</h2>
+<p>FortiSASE, FortiGate'in yerini almaz — tamamlar:</p>
+<ul>
+  <li><strong>Merkez ofis:</strong> FortiGate fiziksel/sanal appliance; veri merkezi ve şirket içi güvenlik</li>
+  <li><strong>Şubeler:</strong> Küçük FortiGate + SD-WAN → FortiSASE PoP bağlantısı</li>
+  <li><strong>Uzak kullanıcılar:</strong> FortiClient → FortiSASE PoP (FortiGate'e tünel kurmak zorunda değil)</li>
+</ul>
+<p>Yönetim tek konsol: <strong>FortiSASE Manager</strong> veya FortiManager entegrasyonu üzerinden tüm politikalar yönetilir.</p>
+
+<h2>FortiSASE PoP Altyapısı</h2>
+<p>Fortinet, dünya genelinde 100'den fazla PoP (Point of Presence) işletmektedir. Kullanıcı otomatik olarak coğrafi yakınlığa göre en uygun PoP'a yönlendirilir. Türkiye'deki kullanıcılar için Frankfurt, Amsterdam ve İstanbul PoP'ları aktif olarak kullanılabilmektedir.</p>
+
+<h2>Kimler İçin Uygundur?</h2>
+<ul>
+  <li>Uzak/hibrit çalışma modeline geçmiş veya geçmeyi planlayan kurumlar</li>
+  <li>Çoklu şubesi olan ancak şubelerde IT personeli bulundurmak istemeyen organizasyonlar</li>
+  <li>Microsoft 365, Salesforce, SAP gibi SaaS uygulamalarına güvenli erişim sağlamak isteyen kurumlar</li>
+  <li>VPN altyapısını modernize etmek isteyen ve ZTNA'ya geçiş planlayan ekipler</li>
+</ul>
+
+<h2>Lisanslama</h2>
+<p>FortiSASE abonelik bazlı lisanslanır — kullanıcı başına aylık/yıllık model. Üç ana paket mevcuttur:</p>
+<ul>
+  <li><strong>FortiSASE Thin Edge:</strong> Şube FortiGate entegrasyonu için temel paket</li>
+  <li><strong>FortiSASE Remote:</strong> Uzak kullanıcı odaklı; FortiClient dahil</li>
+  <li><strong>FortiSASE Comprehensive:</strong> Tüm bileşenler: SWG, CASB, FWaaS, ZTNA, DLP</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>FortiSASE, geleneksel güvenlik mimarisini bulut çağına taşıyan kapsamlı bir platformdur. Mevcut Fortinet altyapısıyla (FortiGate, FortiClient, FortiManager) sorunsuz entegrasyon sağlayarak geçiş sürecini kolaylaştırır. Lider Network, FortiSASE değerlendirmesi, PoC (proof of concept) kurulumu ve kurumsal dağıtım projelerinde danışmanlık sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "802-1x-nac-kurumsal-ag-erisim-kontrolu-fortiswitch",
+    title: "802.1X ile Kurumsal NAC: FortiSwitch ve FortiGate Üzerinde Ağ Erişim Kontrolü",
+    excerpt:
+      "802.1X NAC ile ağınıza bağlanan her cihazı kimlik doğrulamaya zorunlu kılın. FortiSwitch ve FortiGate üzerinde RADIUS ile EAP-TLS / PEAP yapılandırması, VLAN dinamik ataması, misafir ağı yönetimi ve kimlik doğrulamasız cihazları yalıtma.",
+    category: "ag-teknolojileri",
+    categoryColor: "#0ea5e9",
+    tags: ["802.1X", "NAC", "FortiSwitch", "RADIUS", "EAP-TLS", "PEAP", "VLAN", "Ağ Güvenliği", "Fortinet"],
+    publishedAt: "2026-11-26",
+    readTime: 11,
+    featured: false,
+    content: `
+<h2>802.1X Nedir ve Neden Önemlidir?</h2>
+<p><strong>802.1X</strong>, IEEE'nin tanımladığı port tabanlı ağ erişim kontrolü (NAC) standardıdır. Ağa fiziksel olarak bağlanan her cihazın kimliğini doğrulamadan erişime izin vermez. Ofis ağında bırakılmış bir USB adaptör veya yetkisiz laptop, 802.1X olmadan anında ağa erişebilir; 802.1X ile kimlik doğrulaması yapana kadar izole kalır.</p>
+
+<h3>Temel Bileşenler</h3>
+<ul>
+  <li><strong>Supplicant:</strong> Kimlik doğrulaması yapan istemci (Windows, macOS, FortiClient)</li>
+  <li><strong>Authenticator:</strong> FortiSwitch port veya FortiGate wireless controller</li>
+  <li><strong>Authentication Server:</strong> RADIUS sunucusu (Windows NPS, FortiAuthenticator)</li>
+</ul>
+
+<h3>EAP Yöntemleri</h3>
+<table>
+  <thead><tr><th>Yöntem</th><th>Kimlik Doğrulama</th><th>Kullanım</th></tr></thead>
+  <tbody>
+    <tr><td>EAP-TLS</td><td>İstemci + sunucu sertifikası (mutual TLS)</td><td>En güvenli; PKI altyapısı gerektirir</td></tr>
+    <tr><td>PEAP-MSCHAPv2</td><td>Kullanıcı adı + şifre (AD hesabı)</td><td>Yaygın; AD ile kolay entegrasyon</td></tr>
+    <tr><td>EAP-TTLS</td><td>Çeşitli iç yöntemler destekler</td><td>PEAP alternatifi; Linux istemciler</td></tr>
+    <tr><td>MAB (MAC Auth Bypass)</td><td>MAC adresi (sertifikasız cihazlar)</td><td>IP telefonlar, yazıcılar, IoT</td></tr>
+  </tbody>
+</table>
+
+<h2>FortiSwitch Üzerinde 802.1X Yapılandırması</h2>
+
+<h3>1. RADIUS Sunucusu Tanımlama</h3>
+<p>FortiGate üzerinden (FortiSwitch managed mode):</p>
+<pre><code>config user radius
+    edit "NPS-Server"
+        set server "192.168.1.10"
+        set secret "RadiusSecret123!"
+        set auth-type ms_chap_v2
+        set nas-ip 192.168.1.1
+    next
+end</code></pre>
+
+<h3>2. 802.1X Security Policy Oluşturma</h3>
+<pre><code>config switch-controller security-policy 802-1X
+    edit "Corp-802.1X"
+        set user-group "Corp-Users"
+        set radius-timeout-overwrite enable
+        set auth-fail-vlan enable
+        set auth-fail-vlanid 99       # Guest/quarantine VLAN
+        set guest-vlan enable
+        set guest-vlanid 50           # Misafir VLAN
+        set eap-auto-untagged-vlans enable
+        set open-auth enable          # MAB fallback için
+    next
+end</code></pre>
+
+<h3>3. FortiSwitch Port'una Policy Atama</h3>
+<pre><code>config switch-controller managed-switch
+    edit "S248EPTF..."    # Switch seri no
+        config ports
+            edit "port3"
+                set vlan "Corp-VLAN"
+                set security-policy "Corp-802.1X"
+                set learning-limit 1
+            next
+        end
+    next
+end</code></pre>
+
+<h3>4. Dinamik VLAN Ataması (RADIUS Attribute)</h3>
+<p>Windows NPS'de Network Policy → Settings → RADIUS Attributes:</p>
+<ul>
+  <li>Tunnel-Type = VLAN (13)</li>
+  <li>Tunnel-Medium-Type = 802 (6)</li>
+  <li>Tunnel-Pvt-Group-ID = 20 (atanacak VLAN ID)</li>
+</ul>
+<p>Bu şekilde muhasebe kullanıcıları VLAN 20'ye, BT kullanıcıları VLAN 10'a, misafirler VLAN 50'ye otomatik atanır — aynı fiziksel porttan.</p>
+
+<h2>Windows NPS (RADIUS) Yapılandırması</h2>
+
+<h3>NPS Kurulumu</h3>
+<ol>
+  <li>Server Manager → Add Roles → Network Policy and Access Services → Network Policy Server</li>
+  <li>NPS → RADIUS Clients → New: FortiGate IP ve shared secret ekleyin</li>
+  <li>Connection Request Policies → Authenticate requests on this server</li>
+</ol>
+
+<h3>PEAP-MSCHAPv2 için Network Policy</h3>
+<ul>
+  <li>Conditions: Windows Groups → Corp-Computers veya Corp-Users</li>
+  <li>Constraints: Authentication Methods → PEAP (EAP-MSCHAPv2 iç yöntem)</li>
+  <li>Settings: Tunnel attributes → VLAN ID ataması</li>
+</ul>
+
+<h3>EAP-TLS için Sertifika Gereksinimleri</h3>
+<ul>
+  <li>NPS sunucusunda bilgisayar sertifikası (kurumsal CA'dan)</li>
+  <li>İstemci bilgisayarlarda makine sertifikası (GPO ile otomatik kayıt)</li>
+  <li>Wireless için: kullanıcı sertifikası + makine sertifikası (her ikisi de)</li>
+</ul>
+
+<h2>Sertifikasız Cihazlar: MAB (MAC Auth Bypass)</h2>
+<p>IP telefonlar, yazıcılar, güvenlik kameraları gibi 802.1X supplicant çalıştıramayan cihazlar için MAB kullanılır. FortiSwitch, cihazın MAC adresini RADIUS'a gönderir. RADIUS, MAC adresine göre cihaza uygun VLAN atar:</p>
+<ul>
+  <li>Yazıcılar → Printer VLAN (30)</li>
+  <li>IP telefonlar → Voice VLAN (40)</li>
+  <li>Bilinmeyen cihazlar → Quarantine VLAN (99)</li>
+</ul>
+
+<h2>Kablosuz Ağda 802.1X (WPA2-Enterprise)</h2>
+<p>FortiGate Wireless Controller ile kurumsal Wi-Fi SSID'de de aynı RADIUS entegrasyonu çalışır:</p>
+<pre><code>config wireless-controller vap
+    edit "Corp-WiFi"
+        set security wpa2-only-enterprise
+        set auth radius
+        set radius-server "NPS-Server"
+        set dynamic-vlan enable    # RADIUS VLAN atamasını etkinleştir
+    next
+end</code></pre>
+
+<h2>Sorun Giderme</h2>
+<pre><code># 802.1X kimlik doğrulama durumu
+diagnose switch-controller switch-info port-stats S248EP port3
+
+# RADIUS iletişim testi
+diagnose test authserver radius NPS-Server pap kullanici sifre
+
+# FortiGate RADIUS debug
+diagnose debug application fnbamd -1
+diagnose debug enable</code></pre>
+
+<h2>Sonuç</h2>
+<p>802.1X NAC, ağa yetkisiz cihaz bağlanmasını önleyen temel güvenlik katmanıdır. FortiSwitch ve FortiGate'in entegre yönetimi, dinamik VLAN atama ve MAB desteğiyle kurumsal ortamlarda eksiksiz bir NAC mimarisi kurulabilir. Lider Network, 802.1X tasarımı, NPS/FortiAuthenticator entegrasyonu ve kurumsal NAC projeleri konusunda hizmet vermektedir.</p>
+    `,
+  },
+
+  {
+    slug: "threat-hunting-kurumsal-tehdit-avi-metodoloji-araclari",
+    title: "Threat Hunting: Kurumsal SOC'ta Aktif Tehdit Avı Metodolojisi ve Araçlar",
+    excerpt:
+      "Threat hunting, güvenlik araçlarının tespit edemediği gizli tehditleri proaktif olarak araştırma sürecidir. Hipotez oluşturma, MITRE ATT&CK çerçevesi, FortiSIEM/SIEM sorguları ve davranışsal anomali tespiti ile kurumsal threat hunting nasıl yapılır?",
+    category: "soc-yonetim",
+    categoryColor: "#7c3aed",
+    tags: ["Threat Hunting", "SOC", "MITRE ATT&CK", "SIEM", "FortiSIEM", "Siber Güvenlik", "Anomali Tespiti", "Proaktif Güvenlik"],
+    publishedAt: "2026-11-25",
+    readTime: 10,
+    featured: false,
+    content: `
+<h2>Threat Hunting Nedir?</h2>
+<p><strong>Threat hunting</strong>, otomatik güvenlik araçlarının (SIEM, IPS, EDR) tespit edemediği veya etmeden önce kaçırabileceği tehditleri <em>insan zekası ile proaktif olarak</em> araştırma sürecidir. Alert tabanlı güvenliğin reaktif doğasından farklı olarak threat hunting, "Ya saldırgan zaten içerideyse?" sorusundan yola çıkar.</p>
+
+<p>Verizon DBIR verilerine göre kurumsal ihlallerin medyan tespiti 207 gün sürmektedir. Bu süre zarfında saldırgan ağ içinde hareket eder, ayrıcalıkları artırır ve veri çalar. Threat hunting bu pencereyi daraltmayı hedefler.</p>
+
+<h2>Threat Hunting Döngüsü</h2>
+<ol>
+  <li><strong>Hipotez Oluştur:</strong> "Lateral movement için WMI kötüye kullanılıyor olabilir"</li>
+  <li><strong>Veri Kaynaklarını Belirle:</strong> Windows Event Log, EDR telemetrisi, network flow</li>
+  <li><strong>Ara:</strong> SIEM sorguları, istatistiksel anomali, pattern matching</li>
+  <li><strong>Keşfet:</strong> Şüpheli aktiviteyi izole et ve bağlam oluştur</li>
+  <li><strong>Yanıt Ver:</strong> IR sürecini tetikle veya false positive olarak işaretle</li>
+  <li><strong>Geliştir:</strong> Bulgulardan yeni detection rule oluştur</li>
+</ol>
+
+<h2>MITRE ATT&CK Çerçevesi ile Hipotez Oluşturma</h2>
+<p>MITRE ATT&CK, gerçek dünya saldırı taktiklerini ve tekniklerini sistematik olarak kataloglayan ücretsiz çerçevedir. Threat hunting hipotezlerini yapılandırmak için ideal başlangıç noktasıdır.</p>
+
+<h3>Yüksek Öncelikli ATT&CK Teknikleri</h3>
+<table>
+  <thead><tr><th>Teknik</th><th>ID</th><th>Neden Önemli</th></tr></thead>
+  <tbody>
+    <tr><td>Living off the Land (LOLBins)</td><td>T1218</td><td>Meşru Windows araçlarını kötüye kullanır — AV atlatır</td></tr>
+    <tr><td>Pass-the-Hash</td><td>T1550.002</td><td>AD lateral movement için en yaygın teknik</td></tr>
+    <tr><td>Kerberoasting</td><td>T1558.003</td><td>Servis hesabı şifrelerini offline kırmak için</td></tr>
+    <tr><td>LSASS Memory Dump</td><td>T1003.001</td><td>Mimikatz ile kimlik bilgisi çalma</td></tr>
+    <tr><td>Scheduled Task</td><td>T1053.005</td><td>Persistence için sık kullanılan mekanizma</td></tr>
+    <tr><td>PowerShell Download Cradle</td><td>T1059.001</td><td>Dosyasız malware stage</td></tr>
+    <tr><td>DNS Tunneling</td><td>T1071.004</td><td>Exfiltration ve C2 iletişimi</td></tr>
+  </tbody>
+</table>
+
+<h2>SIEM Sorgu Örnekleri (FortiSIEM)</h2>
+
+<h3>Hipotez 1: Kerberoasting Tespiti</h3>
+<p>Kerberoasting, DC'den servis bileti (TGS) alarak offline kırma saldırısıdır. Kısa sürede çok sayıda TGS isteği şüphelidir:</p>
+<pre><code>-- Windows Security Event Log 4769 (Kerberos Service Ticket Request)
+-- Ticket Encryption Type: 0x17 (RC4-HMAC — eski, kırılabilir)
+Filtre:
+  EventID = 4769
+  AND TicketEncryptionType = "0x17"
+  AND ServiceName != "krbtgt"
+  AND ServiceName != "$"    # Bilgisayar hesapları hariç
+Anomali: 1 IP'den 5 dakikada 10+ farklı servis için TGS isteği</code></pre>
+
+<h3>Hipotez 2: LSASS Erişimi (Mimikatz)</h3>
+<pre><code>-- Windows Security Event 10 (Sysmon Process Access) veya EDR telemetrisi
+Filtre:
+  TargetProcess = "lsass.exe"
+  AND SourceProcess NOT IN ["MsMpEng.exe", "csrss.exe", "wininit.exe"]
+  AND AccessMask IN ["0x1FFFFF", "0x1010", "0x143A"]</code></pre>
+
+<h3>Hipotez 3: DNS Tünelleme</h3>
+<pre><code>-- DNS Query Log (FortiGate veya DNS sunucusu)
+Şüpheli göstergeler:
+  - Tek domain'e saniyede 50+ DNS sorgusu
+  - Sorgu uzunluğu > 100 karakter (Base64 encoded data)
+  - TXT record sorguları yüksek hacimde
+  - NX (NXDOMAIN) oranı > %40 (DGA - Domain Generation Algorithm)</code></pre>
+
+<h3>Hipotez 4: LOLBin Kötüye Kullanımı</h3>
+<pre><code>-- Process creation events (Sysmon EventID 1)
+Şüpheli LOLBin kullanımı:
+  certutil.exe -decode veya -urlcache parametresiyle çalışması
+  regsvr32.exe /s /n /u /i:http:// ile başlayan argüman
+  mshta.exe http:// veya vbscript: argümanı
+  wscript.exe veya cscript.exe Temp klasöründen çalışması
+  rundll32.exe javascript: argümanı</code></pre>
+
+<h2>Davranışsal Anomali Tespiti</h2>
+
+<h3>Kullanıcı Davranışı Anomalileri (UEBA)</h3>
+<ul>
+  <li>Normal çalışma saatleri dışında (gece/hafta sonu) yoğun dosya erişimi</li>
+  <li>Kullanıcının normalde erişmediği sunuculara ani erişim</li>
+  <li>Tek oturumda normalde indirilenden 10 kat fazla veri indirme</li>
+  <li>Farklı coğrafyadan eş zamanlı oturum (impossible travel)</li>
+</ul>
+
+<h3>Ağ Anomalileri</h3>
+<ul>
+  <li>Daha önce hiç iletişim kurmamış iki iç sunucu arasında yeni bağlantı</li>
+  <li>İş saatleri dışında sürekli küçük paketli bağlantı (C2 heartbeat pattern)</li>
+  <li>Normalde sadece Windows Update trafiği olan bir makineden farklı ülkeye bağlantı</li>
+</ul>
+
+<h2>Threat Hunting İş Akışı: Örnek Vaka</h2>
+<p><strong>Hipotez:</strong> Fidye yazılımı öncesi staging aktivitesi (lateral movement + veri keşfi)</p>
+<ol>
+  <li>FortiSIEM'de son 7 günde SMB lateral movement araması (Event 5145 ile gizli paylaşım erişimi)</li>
+  <li>Şüpheli IP'yi belirle → hangi makine, kullanıcı?</li>
+  <li>O makine için process creation geçmişi incele (Sysmon)</li>
+  <li>PowerShell encoded command çalıştırma var mı?</li>
+  <li>Network flow: Bu makine hangi iç/dış IP'lere bağlanmış?</li>
+  <li>Yeni zamanlanmış görev veya servis kurulumu var mı (Event 7045)?</li>
+  <li>EDR karantinayla zararlı iş istasyonunu izole et → IR ekibine ilet</li>
+</ol>
+
+<h2>Threat Hunting Olgunluk Modeli</h2>
+<table>
+  <thead><tr><th>Seviye</th><th>Tanım</th><th>Araçlar</th></tr></thead>
+  <tbody>
+    <tr><td>L0 — Reactive</td><td>Yalnızca alertlere yanıt</td><td>Temel SIEM</td></tr>
+    <tr><td>L1 — Procedural</td><td>Belirlenmiş prosedürlerle periyodik arama</td><td>SIEM sorgu kütüphanesi</td></tr>
+    <tr><td>L2 — Innovative</td><td>Yeni teknik hipotezler; custom detection</td><td>SIEM + EDR + threat intel</td></tr>
+    <tr><td>L3 — Leading</td><td>Makine öğrenmesi destekli anomali tespiti; IOC paylaşımı</td><td>UEBA + ML platformu</td></tr>
+  </tbody>
+</table>
+
+<h2>Sonuç</h2>
+<p>Threat hunting, otomatik araçların gözden kaçırdığı gizli tehditleri insanla bulma sürecidir. MITRE ATT&CK çerçevesi, iyi yapılandırılmış SIEM sorguları ve davranışsal anomali tespiti bir araya geldiğinde ihlal tespiti süresi dramatik biçimde kısalır. Lider Network, FortiSIEM kurulumu, threat hunting prosedür geliştirme ve SOC olgunluk değerlendirmesi konularında hizmet vermektedir.</p>
+    `,
+  },
+
+  {
+    slug: "veeam-backup-replication-12-kurumsal-yapilandirma-rehberi",
+    title: "Veeam Backup & Replication 12: Kurumsal Yedekleme Altyapısı Tasarımı ve Yapılandırması",
+    excerpt:
+      "Veeam B&R 12 ile kurumsal VMware ve Hyper-V ortamları için yedekleme mimarisi nasıl kurulur? Immutable backup, Scale-Out Repository, CDP (Continuous Data Protection), tape entegrasyonu ve 3-2-1-1-0 kuralı rehber.",
+    category: "veeam",
+    categoryColor: "#00B336",
+    tags: ["Veeam", "Veeam B&R 12", "Yedekleme", "VMware", "Hyper-V", "Immutable Backup", "CDP", "3-2-1-1-0", "Felaket Kurtarma"],
+    publishedAt: "2026-11-25",
+    readTime: 11,
+    featured: false,
+    content: `
+<h2>Veeam B&R 12'ye Genel Bakış</h2>
+<p>Veeam Backup & Replication 12, kurumsal sanallaştırma ortamları için sektörün önde gelen yedekleme ve replikasyon platformudur. VMware vSphere, Microsoft Hyper-V, Nutanix AHV, AWS, Azure ve fiziksel sunucuları tek konsoldan yedekleyebilirsiniz.</p>
+
+<h2>3-2-1-1-0 Yedekleme Kuralı</h2>
+<p>Modern yedekleme mimarisinin standardı olan 3-2-1-1-0 kuralı:</p>
+<ul>
+  <li><strong>3</strong> kopya: En az üç yedek kopyası tutulmalı</li>
+  <li><strong>2</strong> farklı medya: En az iki farklı medya türü (disk + tape, disk + bulut)</li>
+  <li><strong>1</strong> farklı lokasyon: En az bir kopya offsite / uzak lokasyonda</li>
+  <li><strong>1</strong> immutable: En az bir kopya değiştirilemez (ransomware koruması)</li>
+  <li><strong>0</strong> hata: Yedekleme testi geçmiş, kurtarma doğrulanmış</li>
+</ul>
+<p>Veeam B&R 12, bu kuralın tüm bileşenlerini destekler.</p>
+
+<h2>Mimari Bileşenler</h2>
+<table>
+  <thead><tr><th>Bileşen</th><th>Açıklama</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Backup Server</strong></td><td>Merkezi yönetim ve orkestrasyon — Windows Server; büyük ortamlarda ayrı sunucu</td></tr>
+    <tr><td><strong>Proxy Server</strong></td><td>Veri işleme motoru; vCenter/ESXi veya Hyper-V hostuna yakın konumlandırılır</td></tr>
+    <tr><td><strong>Backup Repository</strong></td><td>Yedeklerin depolandığı konum — Windows/Linux share, deduplication appliance, S3</td></tr>
+    <tr><td><strong>Scale-Out Repository (SOBR)</strong></td><td>Birden fazla repository'yi tek havuzda birleştirme; kapasiteye göre otomatik dağıtım</td></tr>
+    <tr><td><strong>Enterprise Manager</strong></td><td>Çok sunucu yönetimi, self-service portal, lisans merkezi (opsiyonel)</td></tr>
+  </tbody>
+</table>
+
+<h2>Immutable Backup (Değiştirilemez Yedek)</h2>
+<p>Fidye yazılımlarına karşı en güçlü savunma: yedeklerin belli bir süre boyunca silinememesi veya değiştirilememesi.</p>
+
+<h3>Linux Immutability (Önerilen)</h3>
+<p>Veeam B&R 12, Linux XFS dosya sisteminde <strong>chattr +i</strong> ile immutable backup desteği sunar. Veeam servisi dışında hiç kimse (root dahil) belirlenen süre boyunca dosyaları değiştiremez veya silemez:</p>
+<ul>
+  <li>Linux sunucu: Ubuntu/RHEL + XFS dosya sistemi</li>
+  <li>Repository oluştururken "Make recent backups immutable for X days" seçeneğini aktifleştirin</li>
+  <li>Minimum öneri: 7-30 gün immutability</li>
+  <li>Veeam servisi için ayrı servis hesabı; root erişimi Veeam'a vermeyin</li>
+</ul>
+
+<h3>Object Storage Immutability (AWS S3 / S3-Compatible)</h3>
+<p>S3 Object Lock ile yedekler bulutta da immutable tutulabilir. Veeam SOBR Capacity Tier olarak S3 kullanıldığında Object Lock otomatik olarak etkinleştirilebilir.</p>
+
+<h2>Yedekleme Modları</h2>
+
+<h3>VMware için Yedekleme Modları</h3>
+<table>
+  <thead><tr><th>Mod</th><th>Açıklama</th><th>Öneri</th></tr></thead>
+  <tbody>
+    <tr><td>Direct SAN Access</td><td>Proxy doğrudan SAN'dan okur; ağ trafiği yok</td><td>SAN ortamı için ideal</td></tr>
+    <tr><td>Hot-Add (Virtual Appliance)</td><td>Proxy VM olarak ESXi'de; vSAN için ideal</td><td>vSAN ortamı için</td></tr>
+    <tr><td>Network (NBD)</td><td>ESXi management ağı üzerinden; en yavaş</td><td>Küçük ortam / fallback</td></tr>
+  </tbody>
+</table>
+
+<h3>CDP (Continuous Data Protection)</h3>
+<p>Veeam B&R 12 CDP, geleneksel snapshot bazlı yedeklemenin ötesinde <strong>saniye bazında sürekli replikasyon</strong> sağlar:</p>
+<ul>
+  <li>RPO: Saniyeler (snapshot bazlı yedeklemede dakikalar-saatler)</li>
+  <li>VMware vSphere Replication API üzerinden çalışır</li>
+  <li>Kritik VM'ler için journal tabanlı; herhangi bir recovery point'e dönüş</li>
+  <li>CDP lisansı gerektirir (Veeam Universal License — Enterprise Plus)</li>
+</ul>
+
+<h2>Scale-Out Backup Repository</h2>
+<p>SOBR, birden fazla repository'yi tek mantıksal havuzda birleştirir. Kapasiteye göre otomatik yük dağıtımı yapar:</p>
+<pre><code>Performance Tier:
+  - Repo1: 20TB (hızlı disk — son 30 gün yedeği)
+  - Repo2: 20TB (hızlı disk — son 30 gün yedeği)
+
+Capacity Tier (arşiv):
+  - AWS S3 veya Azure Blob: sınırsız kapasite
+  - 30 gün+ eski yedekler otomatik taşınır (offload policy)
+  - Immutable Object Lock aktif
+
+Archive Tier:
+  - AWS S3 Glacier veya Azure Archive
+  - Yıllık arşiv yedekleri için uygun maliyetli seçenek</code></pre>
+
+<h2>Yedekleme Job Yapılandırması</h2>
+
+<h3>Temel İyileştirmeler</h3>
+<ul>
+  <li><strong>Compression Level:</strong> Optimal (deduplicated storage kullanıyorsanız None seçin)</li>
+  <li><strong>Deduplication:</strong> Enabled (varsayılan — disk kullanımını %30-70 azaltır)</li>
+  <li><strong>Incremental Forever:</strong> Synthetic Full ile periyodik full backup (fiziksel transfer yok)</li>
+  <li><strong>Application-Aware Processing:</strong> VSS ile uygulama tutarlı yedek (SQL, Exchange)</li>
+  <li><strong>Guest File System Indexing:</strong> Dosya düzeyinde arama için aktifleştirin</li>
+</ul>
+
+<h3>Retention Policy</h3>
+<ul>
+  <li>GFS (Grandfather-Father-Son): Günlük 14 / Haftalık 4 / Aylık 12 / Yıllık 7 şeklinde kurumsal standart</li>
+  <li>SOBR Capacity Tier'da eski yedekler otomatik arşivlenir</li>
+</ul>
+
+<h2>Yedekleme Testleri: SureBackup</h2>
+<p>Veeam SureBackup, yedeklenmiş VM'leri izole bir sanal ortamda otomatik olarak başlatır ve kurtarılabilirliği test eder. <strong>0 hatası</strong> hedefi için zorunludur:</p>
+<ul>
+  <li>Haftalık veya aylık otomatik test çalıştırın</li>
+  <li>Application test scripts: Ping, heartbeat, özel script</li>
+  <li>Test sonuçları e-posta raporuyla yöneticiye iletilir</li>
+  <li>GDPR/ISO 27001 uyum kanıtı için test logları saklanabilir</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>Veeam B&R 12, immutable repository, CDP, SOBR ve SureBackup ile kurumsal ortamlar için eksiksiz bir yedekleme platformu sunar. 3-2-1-1-0 kuralına uygun mimari tasarımı ve düzenli kurtarma testleri, fidye yazılımı ve felaket senaryolarına hazırlığı garantiler. Lider Network, Veeam B&R 12 kurulumu, uyumluluk mimarisi tasarımı ve felaket kurtarma planlaması konusunda hizmet vermektedir.</p>
+    `,
+  },
+
+  {
+    slug: "vmware-vsphere-8-guvenlik-sertlestirme-rehberi",
+    title: "VMware vSphere 8 Güvenlik Sertleştirme: ESXi, vCenter ve VM Bazlı Koruma",
+    excerpt:
+      "VMware vSphere 8 ortamınızı fidye yazılımı, yetkisiz erişim ve iç tehditlerden korumak için ESXi hypervisor sertleştirme, vCenter güvenlik ayarları, VM şifreleme, vTPM ve log yönetimi adım adım rehber.",
+    category: "vmware",
+    categoryColor: "#607D8B",
+    tags: ["VMware", "vSphere 8", "ESXi", "vCenter", "Güvenlik Sertleştirme", "VM Şifreleme", "vTPM", "Sanallaştırma"],
+    publishedAt: "2026-11-26",
+    readTime: 10,
+    featured: false,
+    content: `
+<h2>vSphere Güvenlik Mimarisi</h2>
+<p>VMware vSphere 8, birden fazla güvenlik katmanı sunar: hypervisor seviyesinde ESXi güvenliği, yönetim katmanında vCenter güvenliği ve iş yükü katmanında VM şifreleme ve izolasyonu. Bu katmanların her birinde güvenlik sertleştirme uygulanmalıdır.</p>
+
+<h2>ESXi Hypervisor Sertleştirme</h2>
+
+<h3>1. ESXi Shell ve SSH'i Devre Dışı Bırakın</h3>
+<p>ESXi Shell ve SSH, bakım için gerekli olduğunda geçici olarak açılmalıdır. Kalıcı açık bırakmak saldırı yüzeyini artırır:</p>
+<ul>
+  <li>vSphere Client → Host → Configure → System → Security Profile</li>
+  <li>ESXi Shell: Disabled</li>
+  <li>SSH: Disabled</li>
+  <li>Bakım gerektirinde Timeout ayarlayın (örn. 60 dakika → otomatik kapanır)</li>
+</ul>
+
+<h3>2. Lockdown Mode</h3>
+<p>Lockdown Mode aktifken ESXi'e yalnızca vCenter üzerinden erişilebilir; doğrudan host erişimi engellenir:</p>
+<ul>
+  <li><strong>Normal Lockdown:</strong> DCUI (konsol) erişimine izin verir, remote API hariç</li>
+  <li><strong>Strict Lockdown:</strong> DCUI da devre dışı; tam izolasyon (dikkatli kullanın)</li>
+  <li>Exception Users listesine break-glass yerel hesabı ekleyin</li>
+</ul>
+
+<h3>3. ESXi Güvenlik Duvarı</h3>
+<p>ESXi yerleşik güvenlik duvarını yapılandırın:</p>
+<pre><code>esxcli network firewall ruleset list    # Tüm kuralları listele
+esxcli network firewall ruleset set -e false -r sshServer    # SSH kapat
+esxcli network firewall ruleset set -e true -r ntpClient     # NTP aç
+esxcli network firewall ruleset allowedip set -r sshServer -i 10.1.0.0/24  # Belirli subnet'ten SSH</code></pre>
+
+<h3>4. NTP Senkronizasyonu</h3>
+<p>Log bütünlüğü ve sertifika doğrulaması için NTP zorunludur. Tüm ESXi hostlar aynı NTP sunucusunu kullanmalıdır.</p>
+
+<h3>5. Syslog Yönlendirmesi</h3>
+<p>ESXi loglarını merkezi log sunucusuna (FortiSIEM, Splunk, Syslog) gönderin:</p>
+<pre><code>esxcli system syslog config set --loghost='tcp://siem.corp.local:514'
+esxcli system syslog reload</code></pre>
+
+<h2>vCenter Server Güvenlik Ayarları</h2>
+
+<h3>1. vCenter'a MFA Zorunluluğu</h3>
+<p>vCenter 8, SAML 2.0 üzerinden kimlik federasyonu destekler. Active Directory Federated Services (ADFS) veya başka IdP ile MFA entegrasyonu:</p>
+<ul>
+  <li>vCenter SSO → Configuration → Identity Provider → External Identity Provider</li>
+  <li>ADFS veya Entra ID External IdP olarak yapılandırın</li>
+  <li>SSO admin hesabına ek olarak domain hesapları kullanın</li>
+</ul>
+
+<h3>2. RBAC ile Minimum Yetki</h3>
+<p>vCenter rollerini minimum yetki prensibiyle yapılandırın:</p>
+<ul>
+  <li>Global Administrator rolünü yalnızca vCenter yöneticilerine verin</li>
+  <li>Veeam/backup hesabına yalnızca yedekleme için gerekli izinler</li>
+  <li>Monitoring hesabına Read-Only rol</li>
+  <li>Proje/takım bazlı izolasyon için vCenter klasörlerini ve izin hiyerarşisini kullanın</li>
+</ul>
+
+<h3>3. vCenter Session Timeout</h3>
+<p>vSphere Client → Administration → Single Sign-On → Configuration → Session Timeout: 30 dakika (varsayılan 120'den düşürün)</p>
+
+<h3>4. vCenter Sertifika Yönetimi</h3>
+<p>Varsayılan VMCA (VMware Certificate Authority) sertifikaları kurumsal CA ile değiştirin:</p>
+<ul>
+  <li>Hybrid mode: Makine SSL sertifikasını kurumsal CA'dan al, diğerleri VMCA'da kalsın</li>
+  <li>Custom CA mode: Tüm sertifikaları kurumsal CA'dan al (en güvenli)</li>
+  <li>Sertifika yenileme sürecini takvime not edin — süresi dolmuş sertifika tüm ortamı etkiler</li>
+</ul>
+
+<h2>VM Güvenliği</h2>
+
+<h3>VM Şifreleme (vSphere VM Encryption)</h3>
+<p>vSphere 8, VM disk ve konfigürasyon dosyalarını AES-256 ile şifreler. KMS (Key Management Server) entegrasyonu gerektirir:</p>
+<ul>
+  <li>Native Key Provider (NKP): vCenter yerleşik anahtar sağlayıcı; ek KMS gerekmez</li>
+  <li>Standard Key Provider: Harici KMS (HashiCorp Vault, Thales, Entrust)</li>
+  <li>Kritik VM'ler (DC, veritabanı) için şifreleme aktifleştirin</li>
+  <li>Şifreli VM'in snapshot'ı da şifreli alınır</li>
+</ul>
+
+<h3>vTPM (Virtual Trusted Platform Module)</h3>
+<p>Windows 11 ve Windows Server 2022 VM'leri için vTPM zorunludur. vTPM şunları sağlar:</p>
+<ul>
+  <li>BitLocker disk şifrelemesi (VM içinde)</li>
+  <li>Credential Guard ve HVCI (Hypervisor-Protected Code Integrity)</li>
+  <li>Windows Secure Boot</li>
+</ul>
+<p>vTPM'in çalışması için VM Encryption aktif olmalıdır (vTPM anahtarları şifreli saklanır).</p>
+
+<h3>Secure Boot</h3>
+<p>VM → Edit Settings → VM Options → Boot Options → Secure Boot: Enabled. Linux ve Windows VM'ler için aktifleştirin. Önyükleme sırasında imzasız sürücü yüklenmesini engeller.</p>
+
+<h2>Ağ İzolasyonu</h2>
+<ul>
+  <li>Management, vMotion, vSAN, Replication ve VM trafiklerini ayrı vmkernel adaptörlere ve VLAN'lara taşıyın</li>
+  <li>Management ağı: Yalnızca IT yönetim VLAN'ından erişilebilir olsun</li>
+  <li>vCenter ve ESXi yönetim IP'leri internete açık olmamalı</li>
+  <li>Promiscuous mode, MAC address changes, forged transmits: hepsini Reject olarak ayarlayın (vDS/vSS port group)</li>
+</ul>
+
+<h2>Güvenlik Uyum Denetimi</h2>
+<p>VMware vSphere Security Configuration Guide (SCG), CIS Benchmark ile uyumlu sertleştirme kontrol listesi sunar. Veeam ONE, Runecast veya Aria Operations (eski vROps) ile otomatik uyum taraması yapabilirsiniz.</p>
+
+<h2>Sonuç</h2>
+<p>vSphere 8 güvenliği, hypervisor sertleştirmesinden VM şifrelemeye çok katmanlı bir yaklaşım gerektirir. Lockdown Mode, MFA, RBAC, VM Encryption ve ağ izolasyonu bir arada kurumsal sanallaştırma altyapısını güçlü biçimde korur. Lider Network, VMware vSphere güvenlik sertleştirmesi, lisanslama danışmanlığı ve yönetilen altyapı hizmetleri konularında destek sunmaktadır.</p>
+    `,
+  },
+
+  {
+    slug: "windows-server-2025-yenilikler-kurumsal-gecis-rehberi",
+    title: "Windows Server 2025 Yenilikleri: Kurumsal Geçiş Rehberi ve Öne Çıkan Özellikler",
+    excerpt:
+      "Windows Server 2025, Hotpatching, SMB güvenlik yenilikleri, Active Directory iyileştirmeleri, Storage Spaces Direct geliştirmeleri ve Azure Hybrid entegrasyonuyla önemli bir sürüm. 2019/2022'den geçiş planı ve dikkat edilmesi gerekenler.",
+    category: "windows-server",
+    categoryColor: "#0078D4",
+    tags: ["Windows Server 2025", "Hotpatch", "Active Directory", "SMB", "Azure Arc", "Hyper-V", "Storage Spaces Direct", "Microsoft"],
+    publishedAt: "2026-11-27",
+    readTime: 9,
+    featured: false,
+    content: `
+<h2>Windows Server 2025'e Genel Bakış</h2>
+<p>Microsoft'un Ekim 2024'te genel kullanıma sunduğu <strong>Windows Server 2025</strong>, hibrit bulut entegrasyonu, güvenlik sertleştirme ve operasyonel verimlilik odaklı yenilikler getiriyor. 2019 ve 2022 ile karşılaştırıldığında özellikle güvenlik ve yama yönetimi alanında önemli adımlar içeriyor.</p>
+
+<h2>Güvenlik Yenilikleri</h2>
+
+<h3>Hotpatching (Yeniden Başlatmasız Yama)</h3>
+<p>Windows Server 2025'in en dikkat çekici özelliği: <strong>Azure Arc + Hotpatch</strong> kombinasyonuyla çoğu güvenlik yamасı sunucuyu yeniden başlatmadan uygulanabiliyor. Bu, kritik sunuculardaki yama sürecini köklü biçimde değiştiriyor:</p>
+<ul>
+  <li>Yılda 8 hotpatch döngüsü (yeniden başlatma gerektirmez)</li>
+  <li>Yılda 4 baseline güncelleme (yeniden başlatma gerektirir)</li>
+  <li>Gereksinim: Azure Arc bağlantısı ve Windows Server 2025 Datacenter Azure Edition</li>
+  <li>Yama penceresi süresini %60-80 azaltır</li>
+</ul>
+
+<h3>SMB Güvenlik Yenilikleri</h3>
+<p>SMB (Server Message Block) protokolünde önemli güvenlik iyileştirmeleri:</p>
+<ul>
+  <li><strong>SMB over QUIC:</strong> TCP 445 yerine QUIC (UDP 443) üzerinden şifreli SMB — VPN gerekmeden güvenli uzak dosya paylaşımı</li>
+  <li><strong>SMB 1 varsayılan kapalı:</strong> SMBGhost (CVE-2020-0796) gibi kritik açıklara neden olan SMB 1 artık varsayılan olarak devre dışı</li>
+  <li><strong>SMB Signing zorunlu:</strong> NTLM relay saldırılarına karşı; tüm SMB bağlantılarında imzalama zorunlu</li>
+  <li><strong>SMB Encryption varsayılan:</strong> DC ile domain üyeler arasında SMB trafiği varsayılan olarak şifreli</li>
+</ul>
+
+<h3>Credential Guard Genişlemesi</h3>
+<p>Windows Server 2025'te Credential Guard varsayılan olarak aktif. NTLM ve Kerberos kimlik bilgilerini Virtualization Based Security (VBS) ortamında izole eder. Pass-the-Hash ve Pass-the-Ticket saldırılarını önler.</p>
+
+<h3>Daha Güçlü TLS ve Şifreleme</h3>
+<ul>
+  <li>TLS 1.0 ve 1.1 varsayılan olarak devre dışı</li>
+  <li>RC4 şifreleme suite'leri kaldırıldı</li>
+  <li>Minimum RSA key boyutu 2048 bit zorunlu</li>
+</ul>
+
+<h2>Active Directory Yenilikleri</h2>
+
+<h3>Yeni Forest / Domain Functional Level</h3>
+<p>Windows Server 2025 ile yeni domain functional level (DFL/FFL) geldi. 2025 DFL/FFL gerektiren özellikler:</p>
+<ul>
+  <li>Daha güvenli Kerberos şifreleme (AES-256 varsayılan, RC4 desteği kaldırılabilir)</li>
+  <li>Geliştirilmiş AD replication güvenliği</li>
+  <li>DFL/FFL yükseltmesi için tüm DC'lerin 2025 olması gerekir</li>
+</ul>
+
+<h3>LAPS (Local Administrator Password Solution) Modernizasyonu</h3>
+<p>Windows Server 2025, Microsoft LAPS v2'yi yerleşik olarak destekler. Artık ayrıca LAPS GPO yüklemek gerekmez:</p>
+<ul>
+  <li>Yerel yönetici şifresi AD'ye şifreli olarak yazılır</li>
+  <li>Entra ID hibrit senaryolarında da çalışır</li>
+  <li>Parolalar döndürülebilir; tam audit log</li>
+</ul>
+
+<h2>Depolama ve Altyapı Yenilikleri</h2>
+
+<h3>Storage Spaces Direct (S2D) Geliştirmeleri</h3>
+<ul>
+  <li>NVMe-oF (NVMe over Fabrics) desteği — düşük gecikmeli paylaşılan depolama</li>
+  <li>Daha hızlı yeniden senkronizasyon (node arızasından sonra)</li>
+  <li>Deduplication ve compression performans iyileştirmesi</li>
+</ul>
+
+<h3>Hyper-V Yenilikleri</h3>
+<ul>
+  <li>GPU partitioning (GPU-P): Fiziksel GPU'yu VM'ler arasında bölüştürme — VDI ve AI iş yükleri için</li>
+  <li>Daha büyük VM desteği: 2TB RAM ve 2048 sanal işlemci</li>
+  <li>Hızlı live migration iyileştirmesi</li>
+</ul>
+
+<h2>Azure Hybrid Entegrasyonu</h2>
+
+<h3>Azure Arc</h3>
+<p>Windows Server 2025, Azure Arc ile kurulum sırasında entegrasyon sunar. Arc bağlantısı şunları sağlar:</p>
+<ul>
+  <li>Hotpatch yama yönetimi</li>
+  <li>Azure Defender for Servers (EDR) kurumsal güvenlik</li>
+  <li>Azure Monitor ve Log Analytics entegrasyonu</li>
+  <li>Microsoft Entra ID tabanlı sunucu girişi (Windows Admin Center)</li>
+</ul>
+
+<h2>Windows Server 2019/2022'den Geçiş</h2>
+
+<h3>Geçiş Yolları</h3>
+<ul>
+  <li><strong>In-place upgrade:</strong> 2019/2022 → 2025 yerinde yükseltme destekleniyor (sınırlı senaryo)</li>
+  <li><strong>Migration (Önerilen):</strong> Yeni sunucu kurulumu + rol/veri taşıma; daha temiz</li>
+  <li><strong>Swing migration:</strong> Yeni ortam kurulur, test edilir, servis kesilerek geçiş yapılır</li>
+</ul>
+
+<h3>Dikkat Edilmesi Gerekenler</h3>
+<ul>
+  <li>SMB 1'e bağımlı eski yazıcı veya NAS: Yükseltme öncesi envanter çıkarın</li>
+  <li>RC4 kullanan eski uygulama: Şifreleme gereksinimleri değişti — test edin</li>
+  <li>TLS 1.0/1.1 kullanan uygulama bağlantıları: Önceden TLS 1.2/1.3'e geçirin</li>
+  <li>AD DFL/FFL yükseltmesi: Önce tüm DC'leri 2025'e taşıyın, sonra FFL yükseltin</li>
+</ul>
+
+<h3>Lisanslama Notu</h3>
+<p>Windows Server 2025, 2019 ve 2022 ile aynı çekirdek bazlı lisanslama modelini kullanır. Aktif Software Assurance (SA) olan kurumlar ücretsiz yükseltme hakkına sahiptir. Azure Hybrid Benefit ile Azure sanal makinelerinde mevcut lisanslarla çalıştırılabilir.</p>
+
+<h2>Sonuç</h2>
+<p>Windows Server 2025, özellikle Hotpatch, SMB güvenlik yenilikleri ve Azure Arc entegrasyonuyla kurumsal altyapı yönetimini kolaylaştırıyor. 2019'dan 2025'e geçiş, TLS ve SMB güvenlik ayarları dikkatli test edildiğinde sorunsuz tamamlanabilir. Lider Network, Windows Server 2025 geçiş planlaması, Active Directory modernizasyonu ve kurumsal altyapı projeleri konusunda hizmet vermektedir.</p>
+    `,
+  },
+
+  {
+    slug: "hpe-ilo-6-uzaktan-sunucu-yonetimi-ve-guevenlik",
+    title: "HPE iLO 6 ile Uzaktan Sunucu Yönetimi: Güvenlik Yapılandırması ve En İyi Uygulamalar",
+    excerpt:
+      "HPE ProLiant Gen11 ile gelen iLO 6, gelişmiş uzaktan yönetim, güvenli önyükleme ve şifreli iletişim özellikleri sunar. iLO 6 güvenlik sertleştirme, LDAP entegrasyonu, iLO Federation ve uzaktan konsol erişimini anlatan kapsamlı rehber.",
+    category: "hpe",
+    categoryColor: "#0096D6",
+    tags: ["HPE", "iLO 6", "ProLiant", "Uzaktan Yönetim", "Sunucu Güvenliği", "IPMI", "BMC", "HPE Gen11"],
+    publishedAt: "2026-11-27",
+    readTime: 8,
+    featured: false,
+    content: `
+<h2>HPE iLO 6 Nedir?</h2>
+<p><strong>HPE iLO (Integrated Lights-Out) 6</strong>, HPE ProLiant Gen11 sunuculara yerleşik gelen bant dışı (out-of-band) yönetim kartıdır. Sunucu işletim sistemi çalışmıyor ya da erişilemez olsa bile iLO üzerinden sunucuyu açabilir, kapayabilir, konsol bağlantısı kurabilir, BIOS yapılandırabilir ve donanım durumunu izleyebilirsiniz.</p>
+
+<h2>iLO 6'nın Öne Çıkan Yenilikleri</h2>
+<ul>
+  <li><strong>İmzalı firmware zorunluluğu:</strong> iLO 6, yalnızca HPE dijital imzalı firmware güncellemelerini kabul eder — supply chain saldırılarına karşı</li>
+  <li><strong>Silicon Root of Trust:</strong> Önyükleme sürecinde her katman kriptografik olarak doğrulanır; manipüle edilmiş firmware yüklenmesi engellenir</li>
+  <li><strong>REST API genişlemesi:</strong> Redfish API standardıyla otomasyon ve DCIM entegrasyonu kolaylaşır</li>
+  <li><strong>İyileştirilmiş HTML5 konsol:</strong> Java/ActiveX bağımlılığı yok; modern tarayıcıdan tam konsol erişimi</li>
+  <li><strong>iLO Amplifier Pack entegrasyonu:</strong> Çok sayıda iLO'yu merkezi yönetme</li>
+</ul>
+
+<h2>İlk Kurulum ve Güvenlik Temel Ayarları</h2>
+
+<h3>1. Varsayılan Şifreyi Değiştirin</h3>
+<p>iLO'nun fabrika çıkışı yönetici şifresi her sunucuda farklıdır (etiket üzerinde). İlk erişimde değiştirin:</p>
+<ul>
+  <li>iLO 6 Web Arayüzü → Administration → User Administration → administrator → Şifre değiştir</li>
+  <li>Minimum 12 karakter, karmaşık şifre kullanın</li>
+</ul>
+
+<h3>2. iLO Ağını İzole Edin</h3>
+<p>iLO yönetim ağının üretim/kullanıcı ağından ayrılması kritik güvenlik gereksinimidir:</p>
+<ul>
+  <li>Ayrı yönetim VLAN: Yalnızca IT yönetim iş istasyonları ve atlama sunucusu (jump server) erişebilmeli</li>
+  <li>iLO ağı internete asla açık olmamalı</li>
+  <li>Shared NIC yerine Dedicated iLO port tercih edin (mümkünse)</li>
+</ul>
+
+<h3>3. TLS / Sertifika Yapılandırması</h3>
+<p>Varsayılan self-signed sertifika yerine kurumsal CA'dan imzalı sertifika kullanın:</p>
+<ol>
+  <li>Administration → Security → SSL Certificate → Generate CSR</li>
+  <li>CSR'ı kurumsal CA'ya gönderin, imzalı sertifikayı alın</li>
+  <li>Import Signed Certificate ile yükleyin</li>
+  <li>TLS 1.0/1.1 devre dışı: Security → Encryption → TLS: 1.2+ only</li>
+</ol>
+
+<h3>4. İki Faktörlü Doğrulama</h3>
+<p>iLO 6, CAC/PIV akıllı kart ve sertifika tabanlı MFA destekler. LDAP/AD entegrasyonuyla grup bazlı MFA politikası uygulanabilir.</p>
+
+<h2>Active Directory / LDAP Entegrasyonu</h2>
+<p>Her iLO için yerel hesap yönetimi yerine AD ile merkezi kimlik doğrulama:</p>
+<pre><code>Administration → Security → Directory → Directory Settings:
+  Directory Authentication: Use Directory Default Schema
+  Directory Server Address: dc.corp.local
+  Directory Server LDAP Port: 636 (LDAPS)
+  Directory User Context 1: CN=Users,DC=corp,DC=local
+
+Role Groups:
+  iLO-Admins (AD güvenlik grubu) → Administer iLO Settings + Remote Console
+  iLO-ReadOnly (AD güvenlik grubu) → Login only</code></pre>
+
+<h2>iLO Federation: Çoklu Sunucu Yönetimi</h2>
+<p>Aynı ağ segmentindeki iLO'ları Federation Group'a alarak tek arayüzden toplu yönetim sağlayabilirsiniz:</p>
+<ul>
+  <li>Group Key belirleme: Tüm federation üyelerinde aynı key tanımlanır</li>
+  <li>Toplu yönetim: Birden fazla sunucuya aynı anda firmware güncelleme, power action, ayar değişikliği</li>
+  <li>Birleşik sistem durum görünümü: Hangi sunucuda arıza var, bir bakışta</li>
+  <li>Federation 20'den fazla sunucu için HPE OneView'a geçmeyi düşünün</li>
+</ul>
+
+<h2>Uzaktan Konsol ve Sanal Medya</h2>
+<p>iLO 6 HTML5 konsolu, OS bağımsız tam klavye-video-mouse erişimi sağlar:</p>
+<ul>
+  <li><strong>Remote Console:</strong> İşletim sistemi BSOD/kernel panic ekranlarını görmek, OS kurulumu</li>
+  <li><strong>Virtual Power Button:</strong> Force power off dahil güç yönetimi</li>
+  <li><strong>Virtual Media:</strong> ISO dosyasını sanal CD/DVD olarak bağlama — uzaktan OS kurulumu</li>
+  <li><strong>iLO Virtual Serial Port:</strong> Seri konsol erişimi (network ekipmanı ve Linux kernel debug için)</li>
+</ul>
+
+<h2>Donanım İzleme ve Uyarılar</h2>
+<p>iLO 6, sunucu donanımını sürekli izler ve eşik aşımında uyarı gönderir:</p>
+<ul>
+  <li>SNMP trap ile ağ yönetim sistemlerine (PRTG, Zabbix, FortiSIEM) entegrasyon</li>
+  <li>E-posta uyarısı: SMTP sunucu ayarları → Alert mail</li>
+  <li>Syslog: Tüm iLO olaylarını merkezi log sunucusuna gönderin</li>
+  <li>Redfish Event Service: REST API üzerinden event subscription (modern DCIM entegrasyonu)</li>
+</ul>
+
+<h2>Güvenlik Denetim Kontrol Listesi</h2>
+<ul>
+  <li>☐ Varsayılan şifre değiştirildi</li>
+  <li>☐ iLO yönetim ağı ayrı VLAN'da ve kısıtlı</li>
+  <li>☐ Kurumsal CA sertifikası yüklü</li>
+  <li>☐ TLS 1.0/1.1 devre dışı</li>
+  <li>☐ AD/LDAP entegrasyonu aktif, yerel hesap sayısı minimize edildi</li>
+  <li>☐ iLO firmware güncel (HPE PSRT tavsiyelerine göre)</li>
+  <li>☐ Syslog yönlendirmesi aktif</li>
+  <li>☐ IPMI over LAN devre dışı (iLO'nun kendi API'si tercih edilmeli)</li>
+  <li>☐ SSH erişimi kısıtlı (sadece yönetim subnet'inden)</li>
+</ul>
+
+<h2>Sonuç</h2>
+<p>HPE iLO 6, ProLiant Gen11 sunucuların kesintisiz yönetimini ve güvenliğini sağlayan kritik bir bileşendir. Silicon Root of Trust, sertifika tabanlı kimlik doğrulama ve Redfish API ile modern veri merkezi operasyonlarına tam entegrasyon sunmaktadır. Lider Network, HPE ProLiant sunucu kurulumu, iLO yapılandırması ve kurumsal altyapı yönetimi konularında hizmet vermektedir.</p>
+    `,
+  },
+
 ];
 
 export function getPost(slug: string): BlogPost | undefined {
